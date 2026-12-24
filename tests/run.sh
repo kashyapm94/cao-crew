@@ -27,6 +27,7 @@ case $1 in
     echo "install chatter"
     printf '%s\n' "$2" >"$STUB/install-path"
     cp "$2" "$STUB/installed.md"
+    cp "$2" "$STUB/installed-$(basename "$2")"
     [ ! -e "$STUB/install-fails" ] || exit 1 ;;
   launch)
     ls -A "$TMPDIR" >"$STUB/tmp-at-launch"
@@ -69,12 +70,13 @@ t() {
   rm -rf "$STUB"
   mkdir -p "$STUB"
 }
-# Create repo $1; the profile comes from stdin.
+# Create repo $1 with profile $2 (default: developer) read from stdin.
 repo() {
-  mkdir -p "$work/$1"
+  mkdir -p "$work/$1/.cao/profiles"
   git init -q "$work/$1"
-  cat >"$work/$1/cao-agent.md"
+  cat >"$work/$1/.cao/profiles/${2:-developer}.md"
 }
+crc() { printf '%s' "$1" | cksum | cut -d' ' -f1; }
 simple_profile() { printf -- '---\nname: x\ndescription: d\n---\nbody\n'; }
 
 t "launch from a subdirectory"
@@ -95,7 +97,7 @@ mkdir -p "$work/My App.v2/a/b"
 crew "$work/My App.v2/a/b" --headless --auto-approve "two words" ""
 eq 0 "$status" "exit status"
 name=$(installed_name)
-eq "My-App-v2-$(printf '%s' "$work/My App.v2" | cksum | cut -d' ' -f1)" "$name" "name"
+eq "My-App-v2-$(crc "$work/My App.v2")-developer" "$name" "name"
 eq "session install launch " "$(calls)" "calls"
 eq "$work/My App.v2" "$(cat "$STUB/launch-dir")" "launch directory"
 eq "<--agents>
@@ -118,7 +120,7 @@ name: $name
 
 name: body stays
 ---" "$(cat "$STUB/installed.md")" "installed profile"
-has "$(cat "$work/My App.v2/cao-agent.md")" "name: original"
+has "$(cat "$work/My App.v2/.cao/profiles/developer.md")" "name: original"
 
 t "launch without extra arguments"
 crew "$work/My App.v2"
@@ -127,7 +129,7 @@ eq "<--agents>
 <$name>" "$(cat "$STUB/launch-args")" "launch arguments"
 
 t "edits are reinstalled under the same name"
-printf 'edited\n' >>"$work/My App.v2/cao-agent.md"
+printf 'edited\n' >>"$work/My App.v2/.cao/profiles/developer.md"
 crew "$work/My App.v2"
 eq "$name" "$(installed_name)" "name"
 has "$(cat "$STUB/installed.md")" "edited"
@@ -147,13 +149,13 @@ second=$(installed_name)
 if [ "$first" != "$second" ]; then ok; else fail "names collide: $first"; fi
 
 t "linked worktrees get their own name"
-git -C "$work/one/app" add cao-agent.md
+git -C "$work/one/app" add .cao
 git -C "$work/one/app" -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false \
   commit -qm init
 git -C "$work/one/app" worktree add -q "$work/three/app" -b other
 crew "$work/three/app"
 eq 0 "$status" "exit status"
-eq "app-$(printf '%s' "$work/three/app" | cksum | cut -d' ' -f1)" "$(installed_name)" "name"
+eq "app-$(crc "$work/three/app")-developer" "$(installed_name)" "name"
 
 long=$(printf 'x%.0s' 1 2 3 4 5 6 7 8 9 10)
 for dir in "$long$long$long$long$long$long$long$long" .dotfiles -dash 'ünï "q" $x' '日本'; do
@@ -215,7 +217,7 @@ crew "$work/plain" init
 eq 1 "$status" "init exit status"
 has "$err" "not inside a git working tree"
 
-t "profile missing"
+t "no profiles"
 git init -q "$work/empty"
 mkdir -p "$work/empty/sub"
 crew "$work/empty"
@@ -230,11 +232,11 @@ for tool in git dirname; do ln -s "$(command -v "$tool")" "$work/nocao/$tool"; d
 eq 1 "$?" "exit status"
 has "$(cat "$work/err")" "cao not found on PATH"
 
-t "init creates a usable profile at the root"
+t "init creates a usable profile"
 crew "$work/empty/sub" init
 eq 0 "$status" "exit status"
 eq "" "$(calls)" "calls"
-starter=$(cat "$work/empty/cao-agent.md")
+starter=$(cat "$work/empty/.cao/profiles/developer.md")
 has "$starter" "provider: claude_code"
 crew "$work/empty"
 eq 0 "$status" "launch exit status"
@@ -243,9 +245,12 @@ t "init never overwrites"
 crew "$work/empty" init
 eq 1 "$status" "exit status"
 has "$err" "already exists"
-eq "$starter" "$(cat "$work/empty/cao-agent.md")" "profile content"
+eq "$starter" "$(cat "$work/empty/.cao/profiles/developer.md")" "profile content"
+crew "$work/pair" init
+eq 1 "$status" "exit status with other profiles present"
 git init -q "$work/dangling"
-ln -s "$work/dangling/target" "$work/dangling/cao-agent.md"
+mkdir -p "$work/dangling/.cao/profiles"
+ln -s "$work/dangling/target" "$work/dangling/.cao/profiles/developer.md"
 crew "$work/dangling" init
 eq 1 "$status" "dangling symlink exit status"
 if [ ! -e "$work/dangling/target" ]; then ok; else fail "wrote through a symlink"; fi
@@ -259,8 +264,83 @@ crew "$work/plain" --help
 eq 0 "$status" "exit status"
 has "$out" "Usage:"
 
-t "example profile"
-repo example <"$here/examples/cao-agent.md"
+t "several profiles"
+for stem in supervisor developer; do
+  printf -- '---\nname: x\n---\n%s body\n' "$stem" | repo crew "$stem"
+done
+prefix=crew-$(crc "$work/crew")
+crew "$work/crew" --headless hi
+eq 0 "$status" "exit status"
+eq "session install install launch " "$(calls)" "calls"
+eq "<--agents>
+<$prefix-supervisor>
+<--headless>
+<hi>" "$(cat "$STUB/launch-args")" "supervisor is the default"
+for stem in supervisor developer; do
+  installed=$(cat "$STUB/installed-$prefix-$stem.md")
+  has "$installed" "name: $prefix-$stem
+---
+$stem body"
+  has "$installed" "- developer: \`$prefix-developer\`
+- supervisor: \`$prefix-supervisor\`"
+done
+
+t "--agents picks a profile"
+crew "$work/crew" --headless --agents developer hi
+eq "<--agents>
+<$prefix-developer>
+<--headless>
+<hi>" "$(cat "$STUB/launch-args")" "launch arguments"
+crew "$work/crew" --agents=developer -- --agents text
+eq "<--agents>
+<$prefix-developer>
+<-->
+<--agents>
+<text>" "$(cat "$STUB/launch-args")" "launch arguments with ="
+
+t "--agents errors"
+crew "$work/crew" --agents nope
+eq 1 "$status" "exit status"
+has "$err" "choose one with --agents: developer supervisor"
+crew "$work/crew" --agents
+eq 1 "$status" "missing value exit status"
+eq "" "$(calls)" "calls"
+
+t "several profiles without a supervisor"
+simple_profile | repo pair developer
+simple_profile | repo pair reviewer
+crew "$work/pair"
+eq 1 "$status" "exit status"
+has "$err" "choose one with --agents: developer reviewer"
+crew "$work/pair" --agents reviewer
+eq 0 "$status" "exit status with --agents"
+
+t "one bad profile stops all installs"
+echo "no frontmatter" | repo pair zzz
+crew "$work/pair" --agents reviewer
+eq 1 "$status" "exit status"
+has "$err" "zzz.md has no frontmatter"
+eq "" "$(calls)" "calls"
+
+for stem in "has space" dot.ted "$long$long$long-xx"; do
+  t "bad profile file name: $stem"
+  simple_profile | repo "bad/$stem" "$stem"
+  crew "$work/bad/$stem"
+  eq 1 "$status" "exit status"
+  eq "" "$(calls)" "calls"
+done
+
+t "longest names fit CAO's limit"
+simple_profile | repo "$long$long$long" "$long$long$long-x"
+crew "$work/$long$long$long"
+eq 0 "$status" "exit status"
+name=$(installed_name)
+if [ "${#name}" -le 64 ]; then ok; else fail "too long: $name"; fi
+
+t "example profiles"
+for stem in supervisor developer reviewer; do
+  repo example "$stem" <"$here/examples/profiles/$stem.md"
+done
 crew "$work/example"
 eq 0 "$status" "exit status"
 

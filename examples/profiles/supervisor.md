@@ -1,5 +1,5 @@
 ---
-name: cao-agent # replaced by cao-crew
+name: supervisor
 description: Supervisor that delegates work in this repository to a developer and a reviewer
 provider: claude_code
 # supervisor can read files and use CAO's delegation tools, but not edit or run commands.

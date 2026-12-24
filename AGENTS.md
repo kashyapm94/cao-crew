@@ -2,14 +2,14 @@
 
 `cao-crew` is a small bash wrapper around
 [CLI Agent Orchestrator](https://github.com/awslabs/cli-agent-orchestrator) (CAO).
-It installs a repo's `cao-agent.md` under a name unique to the checkout, then
-launches it. See [README.md](README.md) for usage and how it works.
+It installs the profiles in a repo's `.cao/profiles/` under names unique to the
+checkout, then launches one. See [README.md](README.md) for usage and how it works.
 
 ## Layout
 
 - `cao-crew`: the whole tool, one self-contained script
 - `install.sh`: copies `cao-crew` to `~/.local/bin`
-- `examples/cao-agent.md`: example profile
+- `examples/profiles/`: example supervisor, developer and reviewer
 - `tests/run.sh`: tests, using a stubbed `cao`
 - `.github/workflows/ci.yml`: shellcheck, and the tests on Linux and macOS
 
@@ -34,13 +34,15 @@ Add or update a test for every behavior change.
   [profile docs](https://github.com/awslabs/cli-agent-orchestrator/blob/main/docs/agent-profile.md).
 - Don't run a real `cao launch`, directly or through `cao-crew`, without asking
   the user first. It starts an agent that can run commands.
-- `cao-crew init` must never overwrite an existing `cao-agent.md`.
+- `cao-crew init` must never overwrite an existing profile.
 - Keep the README's untrusted-repo warning and unofficial-project note.
 
 ## Easy to break
 
 - CAO takes the profile name from the file name and accepts only
   `[A-Za-z0-9_-]{1,64}`. The temp file must be called `<name>.md`.
+- Installed names differ from file names, so `name_table` tells agents the full
+  names. Without it, `developer` means CAO's built-in profile.
 - Changing how names are built orphans every profile already installed.
 - `exec` skips the EXIT trap, so clean up temp files before `exec cao launch`.
 - Stdout is only for `cao launch` output. Send everything else to stderr.

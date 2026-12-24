@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# cao-crew: launch CLI Agent Orchestrator (CAO) with the current repo's profile.
+# cao-crew: launch CLI Agent Orchestrator (CAO) with the current repo's profiles.
 # Unofficial wrapper, not affiliated with AWS Labs.
 # SPDX-License-Identifier: Apache-2.0
 #
 # Must stay compatible with bash 3.2 and BSD userland (macOS).
 set -euo pipefail
 
-PROFILE=cao-agent.md
+PROFILE_DIR=.cao/profiles
 tmp_dir=
 
 die() {
@@ -25,9 +25,15 @@ trap cleanup EXIT
 usage() {
   cat <<'USAGE'
 Usage:
-  cao-crew [CAO LAUNCH ARGS...]  Install this repo's cao-agent.md and launch it
-  cao-crew init                  Create a starter cao-agent.md at the repo root
-  cao-crew --help                Show this help
+  cao-crew [--agents PROFILE] [CAO LAUNCH ARGS...]
+  cao-crew init
+  cao-crew --help
+
+Installs every profile in this repo's .cao/profiles/ and launches one of them.
+
+  --agents PROFILE  Profile to launch, by file name without .md. Default: the
+                    only profile, or "supervisor" if there are several.
+  init              Create a starter .cao/profiles/developer.md
 
 All other arguments go to `cao launch`; see `cao launch --help`.
 USAGE
@@ -39,11 +45,12 @@ repo_root() {
   git rev-parse --show-toplevel || die "not inside a git working tree"
 }
 
-# <sanitized folder name>-<CRC of the full path>. CAO only accepts names
-# matching [A-Za-z0-9_-]{1,64}; this is at most 40 + 1 + 10 characters.
-profile_name() {
+# <sanitized folder name>-<CRC of the full path>, shared by a checkout's
+# profiles. CAO only accepts names matching [A-Za-z0-9_-]{1,64}. This prefix is
+# at most 20 + 1 + 10 characters, leaving room for "-" and a 32-character stem.
+name_prefix() {
   local base sum
-  base=$(printf '%s' "${1##*/}" | LC_ALL=C tr -cs 'A-Za-z0-9_-' '-' | cut -c1-40)
+  base=$(printf '%s' "${1##*/}" | LC_ALL=C tr -cs 'A-Za-z0-9_-' '-' | cut -c1-20)
   while [ "${base#-}" != "$base" ]; do base=${base#-}; done
   while [ "${base%-}" != "$base" ]; do base=${base%-}; done
   sum=$(printf '%s' "$1" | cksum | cut -d' ' -f1)
@@ -92,8 +99,8 @@ render_profile() {
 starter_profile() {
   cat <<'STARTER'
 ---
-# cao-crew replaces `name` with one unique to this checkout.
-name: cao-agent
+# cao-crew installs this under a name unique to this checkout.
+name: developer
 description: Development agent for this repository
 # Which agent CLI runs this profile, e.g. claude_code, codex, kiro_cli.
 # `cao install --help` lists them all. Without this line CAO uses kiro_cli.
@@ -111,36 +118,99 @@ STARTER
 }
 
 cmd_init() {
-  local root target
+  local root dir target file
   [ "$#" -eq 0 ] || die "init takes no arguments"
   root=$(repo_root) || exit 1
-  target=$root/$PROFILE
-  if [ -e "$target" ] || [ -L "$target" ]; then
-    die "$target already exists; not overwriting it"
-  fi
+  dir=$root/$PROFILE_DIR
+  target=$dir/developer.md
+  for file in "$dir"/*.md; do
+    if [ -e "$file" ] || [ -L "$file" ]; then
+      die "$file already exists; not adding a starter profile"
+    fi
+  done
+  mkdir -p -- "$dir" || die "could not create $dir"
   # noclobber makes creation atomic, so a file that appears now is safe too.
   (set -C && starter_profile >"$target") || die "could not create $target"
   printf 'Created %s\nEdit it, then run: cao-crew\n' "$target"
 }
 
+# Tell agents the installed names of this repo's profiles. Without this, a
+# supervisor delegating to "developer" would get CAO's built-in developer.
+# shellcheck disable=SC2016 # literal backticks
+name_table() {
+  local prefix=$1 stem
+  shift
+  printf '\n## Agent names in this repository\n\n'
+  printf 'This list was added by cao-crew. When you delegate to one of these agents, pass\n'
+  printf 'the full name on the right as `agent_profile`, not the short name.\n\n'
+  for stem in "$@"; do
+    printf -- '- %s: `%s-%s`\n' "$stem" "$prefix" "$stem"
+  done
+}
+
 cmd_launch() {
-  local root source name status output
+  local root dir prefix file stem status output agent=
+  local stems args
+  stems=() args=()
+
+  while [ "$#" -gt 0 ]; do
+    case $1 in
+      --agents)
+        [ "$#" -ge 2 ] || die "--agents needs a profile name"
+        agent=$2
+        shift
+        ;;
+      --agents=*) agent=${1#--agents=} ;;
+      --)
+        args+=("$@")
+        break
+        ;;
+      *) args+=("$1") ;;
+    esac
+    shift
+  done
+
   command -v cao >/dev/null 2>&1 ||
     die "cao not found on PATH; install it from https://github.com/awslabs/cli-agent-orchestrator"
   root=$(repo_root) || exit 1
-  source=$root/$PROFILE
-  [ -f "$source" ] || die "$source not found; run 'cao-crew init' to create one"
-  [ -r "$source" ] || die "$source is not readable"
+  dir=$root/$PROFILE_DIR
+  prefix=$(name_prefix "$root")
 
-  name=$(profile_name "$root")
-  tmp_dir=$(mktemp -d "${TMPDIR:-/tmp}/cao-crew.XXXXXX") || die "could not create a temp directory"
-  status=0
-  render_profile "$source" "$name" >"$tmp_dir/$name.md" || status=$?
-  case $status in
-    0) ;;
-    3) die "$source has no frontmatter; it must start with a block delimited by '---' lines" ;;
-    *) die "could not process $source" ;;
+  for file in "$dir"/*.md; do
+    [ -e "$file" ] || [ -L "$file" ] || continue # unmatched glob
+    [ -f "$file" ] && [ -r "$file" ] || die "$file is not a readable file"
+    stem=${file##*/}
+    stem=${stem%.md}
+    case $stem in
+      *[!A-Za-z0-9_-]*) die "$file: use only letters, digits, '_' and '-' in profile file names" ;;
+    esac
+    [ "${#stem}" -le 32 ] || die "$file: profile file names are limited to 32 characters before .md"
+    stems+=("$stem")
+  done
+  [ "${#stems[@]}" -gt 0 ] || die "no profiles in $dir; run 'cao-crew init' to create one"
+
+  if [ -z "$agent" ]; then
+    agent=supervisor
+    [ "${#stems[@]}" -gt 1 ] || agent=${stems[0]}
+  fi
+  case " ${stems[*]} " in
+    *" $agent "*) ;;
+    *) die "no '$agent' profile in $dir; choose one with --agents: ${stems[*]}" ;;
   esac
+
+  # Check every profile before installing any.
+  tmp_dir=$(mktemp -d "${TMPDIR:-/tmp}/cao-crew.XXXXXX") || die "could not create a temp directory"
+  for stem in "${stems[@]}"; do
+    file=$tmp_dir/$prefix-$stem.md
+    status=0
+    render_profile "$dir/$stem.md" "$prefix-$stem" >"$file" || status=$?
+    case $status in
+      0) ;;
+      3) die "$dir/$stem.md has no frontmatter; it must start with a block delimited by '---' lines" ;;
+      *) die "could not process $dir/$stem.md" ;;
+    esac
+    [ "${#stems[@]}" -eq 1 ] || name_table "$prefix" "${stems[@]}" >>"$file"
+  done
 
   # `cao session list` needs the server and uses CAO's own host, port and auth
   # settings, so there is no need to repeat those here.
@@ -150,11 +220,14 @@ cmd_launch() {
   fi
 
   # Progress goes to stderr so stdout holds only the output of `cao launch`.
-  cao install "$tmp_dir/$name.md" >&2 || die "cao install failed for $source"
+  for stem in "${stems[@]}"; do
+    cao install "$tmp_dir/$prefix-$stem.md" >&2 || die "cao install failed for $dir/$stem.md"
+  done
   cleanup # exec skips the EXIT trap
 
   cd -- "$root" || die "cannot enter $root"
-  exec cao launch --agents "$name" "$@"
+  # The ${args[@]+...} form is for bash 3.2, where an empty array counts as unset.
+  exec cao launch --agents "$prefix-$agent" ${args[@]+"${args[@]}"}
 }
 
 case ${1-} in
