@@ -16,6 +16,33 @@ then run `cao-crew` anywhere inside the repo to launch CAO with them.
 > stored there. `cao-crew` installs every profile before CAO asks you to
 > confirm the launch, and it does not check the contents.
 
+## Commands
+
+| Command | What it does |
+|---|---|
+| **Set up** | |
+| `uv tool install cli-agent-orchestrator` | Install CAO |
+| `./install.sh` | Install `cao-crew` to `~/.local/bin` |
+| `cao-server` | Start the server that all your repos share |
+| **In a repo** | |
+| `cao-crew init` | Create a starter `.cao/profiles/developer.md` |
+| `cao profile validate .cao/profiles/developer.md` | Check a profile for mistakes |
+| `cao-crew` | Install the repo's profiles and launch one |
+| `cao-crew --agents developer` | Launch a specific profile |
+| `cao-crew --headless --auto-approve "Run the tests"` | Run a task without attaching your terminal |
+| **Running sessions** | |
+| `cao session list` | List sessions from all repos |
+| `cao session status <session>` | Show how a session is doing |
+| `cao session send <session> "message"` | Send a session a message |
+| `cao shutdown --session <session>` | Stop one session, without asking first |
+| `cao shutdown --all` | Stop every session, **in all repos**, without asking first |
+| **Clean up** | |
+| `cao profile list` | List installed profiles |
+| `cao profile remove <name>` | Remove an installed profile |
+
+`cao` and `cao-server` belong to CAO. Add `--help` to any of their commands for
+the options, or see the [CAO docs](https://github.com/awslabs/cli-agent-orchestrator#readme).
+
 ## Setup
 
 You need macOS or Linux, bash 3.2 or later, git, CAO with its own
