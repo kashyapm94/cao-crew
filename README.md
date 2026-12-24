@@ -1,14 +1,14 @@
 # cao-crew
 
 A small bash wrapper around [CLI Agent Orchestrator](https://github.com/awslabs/cli-agent-orchestrator) (CAO).
-Keep agent profiles such as `developer.md` in `.cao/profiles/` in each git repo,
+Keep agent profiles such as `developer.md` in `.cao/agents/` in each git repo,
 then run `cao-crew` anywhere inside the repo to launch CAO with them.
 
 > **Unofficial.** This project is not affiliated with, endorsed by or supported
 > by AWS Labs or Amazon. It calls the `cao` command you install yourself and
 > contains no CAO code.
 
-> **Read `.cao/profiles/` before running `cao-crew` in a repo you don't trust.**
+> **Read `.cao/agents/` before running `cao-crew` in a repo you don't trust.**
 > A profile is closer to a script than to a document. It chooses the agent's
 > tools and instructions, and it can define MCP servers and hooks that run
 > commands on your machine. CAO also fills in `${VAR}` placeholders from
@@ -26,7 +26,7 @@ then run `cao-crew` anywhere inside the repo to launch CAO with them.
 | `cao-server` | Start the server that all your repos share |
 | **In a repo** | |
 | `cao-crew init` | Create starter supervisor, developer and reviewer profiles |
-| `cao profile validate .cao/profiles/developer.md` | Check a profile for mistakes |
+| `cao profile validate .cao/agents/developer.md` | Check a profile for mistakes |
 | `cao-crew` | Install the repo's profiles and launch one |
 | `cao-crew --agents developer` | Launch a specific profile |
 | `cao-crew --headless --auto-approve "Run the tests"` | Run a task without attaching your terminal |
@@ -69,7 +69,7 @@ cao-server
 In any repo:
 
 ```bash
-cao-crew init   # once: create starter profiles in .cao/profiles/
+cao-crew init   # once: create starter profiles in .cao/agents/
 cao-crew        # install the repo's profiles and launch one
 ```
 
@@ -82,9 +82,9 @@ uses fewer tokens. Pick one by its file name:
 cao-crew --agents developer
 ```
 
-This repo's profiles take priority. If the name isn't in `.cao/profiles/`,
+This repo's profiles take priority. If the name isn't in `.cao/agents/`,
 `cao-crew` uses CAO's own profile of that name and says so. Plain `cao launch`
-doesn't look in `.cao/profiles/`, so use `cao-crew` to get the repo's version.
+doesn't look in `.cao/agents/`, so use `cao-crew` to get the repo's version.
 
 Other arguments go to `cao launch`, which runs from the repo root:
 
@@ -101,7 +101,7 @@ you would for `cao` itself.
 
 ## Profiles
 
-Each `.md` file in `.cao/profiles/` is a normal
+Each `.md` file in `.cao/agents/` is a normal
 [CAO agent profile](https://github.com/awslabs/cli-agent-orchestrator/blob/main/docs/agent-profile.md):
 YAML frontmatter, then the agent's instructions. Commit them with the repo.
 
@@ -111,7 +111,7 @@ YAML frontmatter, then the agent's instructions. Commit them with the repo.
 ```text
 your-repo/
 └── .cao/
-    └── profiles/
+    └── agents/
         ├── supervisor.md
         ├── developer.md
         └── reviewer.md

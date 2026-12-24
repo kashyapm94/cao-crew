@@ -6,7 +6,7 @@
 # Must stay compatible with bash 3.2 and BSD userland (macOS).
 set -euo pipefail
 
-PROFILE_DIR=.cao/profiles
+PROFILE_DIR=.cao/agents
 tmp_dir=
 
 die() {
@@ -29,7 +29,7 @@ Usage:
   cao-crew init
   cao-crew --help
 
-Installs every profile in this repo's .cao/profiles/ and launches one of them.
+Installs every profile in this repo's .cao/agents/ and launches one of them.
 
   --agents PROFILE  Profile to launch, by file name without .md. Default: the
                     only profile, or "supervisor" if there are several.

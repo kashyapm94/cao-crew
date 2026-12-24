@@ -1,6 +1,6 @@
 # Profile reference
 
-What you can put in a `.cao/profiles/*.md` file. These settings belong to CAO,
+What you can put in a `.cao/agents/*.md` file. These settings belong to CAO,
 not to `cao-crew`, and were checked against CAO 2.6.0. For newer versions, see CAO's
 [profile](https://github.com/awslabs/cli-agent-orchestrator/blob/main/docs/agent-profile.md)
 and [tool restriction](https://github.com/awslabs/cli-agent-orchestrator/blob/main/docs/tool-restrictions.md)
@@ -33,7 +33,7 @@ agent's instructions (its system prompt).
 Check a profile before launching it:
 
 ```bash
-cao profile validate .cao/profiles/reviewer.md
+cao profile validate .cao/agents/reviewer.md
 ```
 
 This reports misspelled parameters as errors.
