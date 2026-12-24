@@ -1,0 +1,305 @@
+#!/usr/bin/env bash
+# cao-crew: launch CLI Agent Orchestrator (CAO) with the current repo's profiles.
+# Unofficial wrapper, not affiliated with AWS Labs.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Must stay compatible with bash 3.2 and BSD userland (macOS).
+set -euo pipefail
+
+PROFILE_DIR=.cao/profiles
+tmp_dir=
+
+die() {
+  printf 'cao-crew: error: %s\n' "$*" >&2
+  exit 1
+}
+
+cleanup() {
+  if [ -n "$tmp_dir" ]; then
+    rm -rf -- "$tmp_dir"
+    tmp_dir=
+  fi
+}
+trap cleanup EXIT
+
+usage() {
+  cat <<'USAGE'
+Usage:
+  cao-crew [--agents PROFILE] [CAO LAUNCH ARGS...]
+  cao-crew init
+  cao-crew --help
+
+Installs every profile in this repo's .cao/profiles/ and launches one of them.
+
+  --agents PROFILE  Profile to launch, by file name without .md. Default: the
+                    only profile, or "supervisor" if there are several.
+                    A name not in this repo falls back to CAO's own profiles.
+  init              Create starter supervisor, developer and reviewer profiles
+
+All other arguments go to `cao launch`; see `cao launch --help`.
+USAGE
+}
+
+# Git's own message stays visible: it explains cases such as "dubious ownership".
+repo_root() {
+  command -v git >/dev/null 2>&1 || die "git not found on PATH"
+  git rev-parse --show-toplevel || die "not inside a git working tree"
+}
+
+# <sanitized folder name>-<CRC of the full path>, shared by a checkout's
+# profiles. CAO only accepts names matching [A-Za-z0-9_-]{1,64}. This prefix is
+# at most 20 + 1 + 10 characters, leaving room for "-" and a 32-character stem.
+name_prefix() {
+  local base sum
+  base=$(printf '%s' "${1##*/}" | LC_ALL=C tr -cs 'A-Za-z0-9_-' '-' | cut -c1-20)
+  while [ "${base#-}" != "$base" ]; do base=${base#-}; done
+  while [ "${base%-}" != "$base" ]; do base=${base%-}; done
+  sum=$(printf '%s' "$1" | cksum | cut -d' ' -f1)
+  printf '%s-%s\n' "${base:-repo}" "$sum"
+}
+
+# Print profile $1 with its top-level frontmatter `name` set to $2.
+# Exits 3 if there is no frontmatter block. Delimiters follow CAO's parser:
+# three or more dashes, optionally preceded by a BOM and blank lines.
+render_profile() {
+  LC_ALL=C awk -v name="$2" '
+    { line = $0; sub(/\r$/, "", line) }
+    state == 0 {
+      if (NR == 1) sub(/^\357\273\277/, "", line)
+      if (line ~ /^[ \t]*$/) next
+      if (line !~ /^---+[ \t]*$/) exit
+      state = 1
+      print "---"
+      next
+    }
+    state == 1 && line ~ /^---+[ \t]*$/ {
+      print indent "name: " name
+      print "---"
+      state = 2
+      next
+    }
+    state == 1 {
+      match(line, /^[ \t]*/)
+      width = RLENGTH
+      content = substr(line, width + 1)
+      if (!seen_key && content != "" && content !~ /^#/) {
+        indent = substr(line, 1, width)
+        seen_key = 1
+      }
+      # Drop the old name, including any continuation lines.
+      if (in_name && (content == "" || width > length(indent))) next
+      in_name = (seen_key && width == length(indent) &&
+        content ~ /^(name|"name"|\047name\047)[ \t]*:([ \t]|$)/)
+      if (in_name) next
+    }
+    { print }
+    END { exit (state == 2 ? 0 : 3) }
+  ' "$1"
+}
+
+# Print starter profile $1. Keep these identical to examples/profiles/.
+starter_profile() {
+  case $1 in
+    supervisor)
+      cat <<'STARTER'
+---
+name: supervisor
+description: Supervisor that delegates work in this repository to a developer and a reviewer
+provider: claude_code # or codex, kiro_cli and others; see `cao install --help`
+# supervisor can read files and use CAO's delegation tools, but not edit or run commands.
+role: supervisor
+mcpServers:
+  cao-mcp-server:
+    type: stdio
+    command: cao-mcp-server
+    args: []
+---
+
+You supervise work in this repository. You plan and delegate; you do not edit code.
+
+## Workers
+
+- `developer`: writes code and tests.
+- `reviewer`: reviews changes.
+
+## Workflow
+
+1. Read the README, if there is one, and the relevant code. Then break the
+   request into small tasks.
+2. Hand each task to `developer`. Include absolute file paths, the expected
+   behavior and how to test it.
+3. Hand the result to `reviewer`, with the changed files and a summary of what
+   changed, because `reviewer` cannot run `git diff`. Send any problems back to `developer`.
+4. Report what changed, which tests ran and anything still open.
+STARTER
+      ;;
+    developer)
+      cat <<'STARTER'
+---
+name: developer
+description: Writes code and tests in this repository
+provider: claude_code # or codex, kiro_cli and others; see `cao install --help`
+role: developer
+---
+
+You write code and tests in this repository.
+
+- Read the relevant code before changing it, and follow its conventions.
+- Do only the task you were given. Ask if it is unclear.
+- Run the tests. Report the files you changed and the test results.
+STARTER
+      ;;
+    reviewer)
+      cat <<'STARTER'
+---
+name: reviewer
+description: Reviews changes in this repository
+provider: claude_code # or codex, kiro_cli and others; see `cao install --help`
+role: reviewer
+---
+
+You review changes in this repository. You do not edit code
+or run commands, so work from the files and summary you are given.
+
+- Look for bugs, missing tests and changes outside the task.
+- For each problem, give the file, the line and why it matters.
+- Say plainly if you find nothing wrong.
+STARTER
+      ;;
+  esac
+}
+
+cmd_init() {
+  local root dir file stem
+  [ "$#" -eq 0 ] || die "init takes no arguments"
+  root=$(repo_root) || exit 1
+  dir=$root/$PROFILE_DIR
+  for file in "$dir"/*.md; do
+    if [ -e "$file" ] || [ -L "$file" ]; then
+      die "$file already exists; not adding starter profiles"
+    fi
+  done
+  mkdir -p -- "$dir" || die "could not create $dir"
+  for stem in supervisor developer reviewer; do
+    file=$dir/$stem.md
+    # noclobber makes creation atomic, so a file that appears now is safe too.
+    (set -C && starter_profile "$stem" >"$file") || die "could not create $file"
+    printf 'Created %s\n' "$file"
+  done
+  printf 'Edit them, then run: cao-crew\n'
+}
+
+# Tell agents the installed names of this repo's profiles. Without this, a
+# supervisor delegating to "developer" would get CAO's built-in developer.
+# shellcheck disable=SC2016 # literal backticks
+name_table() {
+  local prefix=$1 stem
+  shift
+  printf '\n## Agent names in this repository\n\n'
+  printf 'This list was added by cao-crew. When you delegate to one of these agents, pass\n'
+  printf 'the full name on the right as `agent_profile`, not the short name. They take\n'
+  printf 'priority over any other profile with the same short name.\n\n'
+  for stem in "$@"; do
+    printf -- '- %s: `%s-%s`\n' "$stem" "$prefix" "$stem"
+  done
+}
+
+cmd_launch() {
+  local root dir prefix file stem status output agent='' fallback=true
+  local stems args
+  stems=() args=()
+
+  while [ "$#" -gt 0 ]; do
+    case $1 in
+      --agents)
+        [ "$#" -ge 2 ] || die "--agents needs a profile name"
+        agent=$2
+        shift
+        ;;
+      --agents=*) agent=${1#--agents=} ;;
+      --)
+        args+=("$@")
+        break
+        ;;
+      *) args+=("$1") ;;
+    esac
+    shift
+  done
+
+  command -v cao >/dev/null 2>&1 ||
+    die "cao not found on PATH; install it from https://github.com/awslabs/cli-agent-orchestrator"
+  root=$(repo_root) || exit 1
+  dir=$root/$PROFILE_DIR
+  prefix=$(name_prefix "$root")
+
+  for file in "$dir"/*.md; do
+    [ -e "$file" ] || [ -L "$file" ] || continue # unmatched glob
+    [ -f "$file" ] && [ -r "$file" ] || die "$file is not a readable file"
+    stem=${file##*/}
+    stem=${stem%.md}
+    case $stem in
+      *[!A-Za-z0-9_-]*) die "$file: use only letters, digits, '_' and '-' in profile file names" ;;
+    esac
+    [ "${#stem}" -le 32 ] || die "$file: profile file names are limited to 32 characters before .md"
+    stems+=("$stem")
+  done
+  [ "${#stems[@]}" -gt 0 ] || die "no profiles in $dir; run 'cao-crew init' to create one"
+
+  if [ -z "$agent" ]; then
+    fallback=false
+    agent=supervisor
+    [ "${#stems[@]}" -gt 1 ] || agent=${stems[0]}
+  fi
+  # This repo's profiles take priority. Only an explicit --agents falls back to
+  # CAO's own, and only as a name: `cao profile show` also accepts file paths.
+  case " ${stems[*]} " in
+    *" $agent "*) agent=$prefix-$agent ;;
+    *)
+      case $agent in *[!A-Za-z0-9_-]*) fallback=false ;; esac
+      if ! $fallback || ! cao profile show "$agent" >/dev/null 2>&1; then
+        die "no '$agent' profile found; choose one with --agents: ${stems[*]}"
+      fi
+      printf "cao-crew: '%s' is not in this repo; using CAO's own profile\n" "$agent" >&2
+      ;;
+  esac
+
+  # Check every profile before installing any.
+  tmp_dir=$(mktemp -d "${TMPDIR:-/tmp}/cao-crew.XXXXXX") || die "could not create a temp directory"
+  for stem in "${stems[@]}"; do
+    file=$tmp_dir/$prefix-$stem.md
+    status=0
+    render_profile "$dir/$stem.md" "$prefix-$stem" >"$file" || status=$?
+    case $status in
+      0) ;;
+      3) die "$dir/$stem.md has no frontmatter; it must start with a block delimited by '---' lines" ;;
+      *) die "could not process $dir/$stem.md" ;;
+    esac
+    [ "${#stems[@]}" -eq 1 ] || name_table "$prefix" "${stems[@]}" >>"$file"
+  done
+
+  # `cao session list` needs the server and uses CAO's own host, port and auth
+  # settings, so there is no need to repeat those here.
+  if ! output=$(cao session list 2>&1); then
+    printf '%s\n' "$output" >&2
+    die "cannot reach cao-server; start it in another terminal with: cao-server"
+  fi
+
+  # Progress goes to stderr so stdout holds only the output of `cao launch`.
+  for stem in "${stems[@]}"; do
+    cao install "$tmp_dir/$prefix-$stem.md" >&2 || die "cao install failed for $dir/$stem.md"
+  done
+  cleanup # exec skips the EXIT trap
+
+  cd -- "$root" || die "cannot enter $root"
+  # The ${args[@]+...} form is for bash 3.2, where an empty array counts as unset.
+  exec cao launch --agents "$agent" ${args[@]+"${args[@]}"}
+}
+
+case ${1-} in
+  init)
+    shift
+    cmd_init "$@"
+    ;;
+  -h | --help) usage ;;
+  *) cmd_launch "$@" ;;
+esac

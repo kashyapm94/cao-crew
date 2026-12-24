@@ -1,0 +1,174 @@
+# cao-crew
+
+A small bash wrapper around [CLI Agent Orchestrator](https://github.com/awslabs/cli-agent-orchestrator) (CAO).
+Keep agent profiles such as `developer.md` in `.cao/profiles/` in each git repo,
+then run `cao-crew` anywhere inside the repo to launch CAO with them.
+
+> **Unofficial.** This project is not affiliated with, endorsed by or supported
+> by AWS Labs or Amazon. It calls the `cao` command you install yourself and
+> contains no CAO code.
+
+> **Read `.cao/profiles/` before running `cao-crew` in a repo you don't trust.**
+> A profile is closer to a script than to a document. It chooses the agent's
+> tools and instructions, and it can define MCP servers and hooks that run
+> commands on your machine. CAO also fills in `${VAR}` placeholders from
+> `~/.aws/cli-agent-orchestrator/.env`, so a profile can pick up values you
+> stored there. `cao-crew` installs every profile before CAO asks you to
+> confirm the launch, and it does not check the contents.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| **Set up** | |
+| `uv tool install cli-agent-orchestrator` | Install CAO |
+| `./install.sh` | Install `cao-crew` to `~/.local/bin` |
+| `cao-server` | Start the server that all your repos share |
+| **In a repo** | |
+| `cao-crew init` | Create starter supervisor, developer and reviewer profiles |
+| `cao profile validate .cao/profiles/developer.md` | Check a profile for mistakes |
+| `cao-crew` | Install the repo's profiles and launch one |
+| `cao-crew --agents developer` | Launch a specific profile |
+| `cao-crew --headless --auto-approve "Run the tests"` | Run a task without attaching your terminal |
+| **Running sessions** | |
+| `cao session list` | List sessions from all repos |
+| `cao session status <session>` | Show how a session is doing |
+| `cao session send <session> "message"` | Send a session a message |
+| `cao shutdown --session <session>` | Stop one session, without asking first |
+| `cao shutdown --all` | Stop every session, **in all repos**, without asking first |
+| **Clean up** | |
+| `cao profile list` | List installed profiles |
+| `cao profile remove <name>` | Remove an installed profile |
+
+`cao` and `cao-server` belong to CAO. Add `--help` to any of their commands for
+the options, or see the [CAO docs](https://github.com/awslabs/cli-agent-orchestrator#readme).
+
+## Setup
+
+You need macOS or Linux, bash 3.2 or later, git, CAO with its own
+[prerequisites](https://github.com/awslabs/cli-agent-orchestrator#prerequisites),
+and at least one agent CLI that CAO supports. Written against CAO 2.6.0.
+
+From a clone of this repo:
+
+```bash
+./install.sh
+```
+
+This copies `cao-crew` to `~/.local/bin` and tells you if that directory is not
+on your `PATH`. Delete `~/.local/bin/cao-crew` to uninstall.
+
+## Usage
+
+Start the CAO server once, in its own terminal. All your repos can share it.
+
+```bash
+cao-server
+```
+
+In any repo:
+
+```bash
+cao-crew init   # once: create starter profiles in .cao/profiles/
+cao-crew        # install the repo's profiles and launch one
+```
+
+`init` creates a `supervisor` that delegates to a `developer` and a `reviewer`.
+It does nothing if the repo already has a profile. With several profiles,
+`cao-crew` launches `supervisor`. For a small task, a single agent is quicker and
+uses fewer tokens. Pick one by its file name:
+
+```bash
+cao-crew --agents developer
+```
+
+This repo's profiles take priority. If the name isn't in `.cao/profiles/`,
+`cao-crew` uses CAO's own profile of that name and says so. Plain `cao launch`
+doesn't look in `.cao/profiles/`, so use `cao-crew` to get the repo's version.
+
+Other arguments go to `cao launch`, which runs from the repo root:
+
+```bash
+cao-crew --auto-approve
+cao-crew --headless --auto-approve "Run the tests"
+```
+
+See `cao launch --help` for the options. `cao-crew --help` shows this wrapper's
+own help.
+
+If CAO listens on a different address, set `CAO_API_HOST` and `CAO_API_PORT` as
+you would for `cao` itself.
+
+## Profiles
+
+Each `.md` file in `.cao/profiles/` is a normal
+[CAO agent profile](https://github.com/awslabs/cli-agent-orchestrator/blob/main/docs/agent-profile.md):
+YAML frontmatter, then the agent's instructions. Commit them with the repo.
+
+**[Profile reference](docs/profiles.md)** lists every parameter and every
+`allowedTools` entry.
+
+```text
+your-repo/
+└── .cao/
+    └── profiles/
+        ├── supervisor.md
+        ├── developer.md
+        └── reviewer.md
+```
+
+- File names may use letters, digits, `_` and `-`, up to 32 characters before
+  `.md`. Every `.md` file in the folder must have frontmatter.
+- `provider` picks the agent CLI, such as `claude_code`, `codex` or `kiro_cli`.
+  `cao-crew init` sets it to `claude_code`. CAO uses `kiro_cli` if it is missing
+  or misspelled, so look for an "invalid provider" warning.
+  `cao install --help` lists valid values.
+- `role` or `allowedTools` controls tool access.
+- `name` is replaced on every run, so its value doesn't matter.
+
+Set the provider in the profile rather than passing `--provider`. The argument
+reaches only `cao launch`, and some CLIs, including Kiro, need files that
+`cao install` writes for the chosen provider.
+
+[examples/profiles](examples/profiles) shows the profiles that `init` creates.
+
+### Delegating between profiles
+
+Instructions can use short names such as `developer`. CAO needs the full
+installed name, so when a repo has several profiles, `cao-crew` adds a list of
+them to the end of each installed copy and says that they take priority. CAO
+does not enforce this; it relies on the agent following the list. If a repo has no profile called
+`developer`, that name means CAO's built-in one.
+
+## How it works
+
+1. Finds the repo root with git.
+2. Names each profile after the folder, a checksum of the full path and the
+   profile's file name, such as `my-app-2867951296-developer`. Clones and
+   worktrees each get their own.
+3. Writes temporary copies with those names, runs `cao install` on each and
+   deletes the copies.
+4. Runs `cao launch --agents <name>` from the repo root.
+
+Profiles are reinstalled on every run, so edits apply to the next launch. The
+files in your repo and CAO's settings are not changed.
+
+`cao install` keeps its own copies in `~/.aws/cli-agent-orchestrator`, because
+CAO launches profiles from there. Edit the ones in your repo, not those.
+
+Deleting or renaming a profile, or moving or deleting a checkout, leaves the old
+copy installed. Find it with `cao profile list` and remove it with
+`cao profile remove <name>`. That removes CAO's stored profile only; files
+written for the provider, such as `~/.kiro/agents/<name>.json`, have to be
+deleted by hand.
+
+## Development
+
+```bash
+tests/run.sh                                  # uses a stubbed cao
+shellcheck cao-crew install.sh tests/run.sh
+```
+
+## License
+
+[Apache-2.0](LICENSE)
