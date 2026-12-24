@@ -53,6 +53,10 @@ cao-crew        # install the repo's profiles and launch one
 cao-crew --agents developer
 ```
 
+This repo's profiles take priority. If the name isn't in `.cao/profiles/`,
+`cao-crew` uses CAO's own profile of that name and says so. Plain `cao launch`
+doesn't look in `.cao/profiles/`, so use `cao-crew` to get the repo's version.
+
 Other arguments go to `cao launch`, which runs from the repo root:
 
 ```bash
@@ -101,7 +105,8 @@ developer and a reviewer. Copy the files into `.cao/profiles/` to start from the
 
 Instructions can use short names such as `developer`. CAO needs the full
 installed name, so when a repo has several profiles, `cao-crew` adds a list of
-them to the end of each installed copy. If a repo has no profile called
+them to the end of each installed copy and says that they take priority. CAO
+does not enforce this; it relies on the agent following the list. If a repo has no profile called
 `developer`, that name means CAO's built-in one.
 
 ## How it works

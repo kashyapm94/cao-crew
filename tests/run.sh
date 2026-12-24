@@ -22,6 +22,9 @@ case $1 in
     [ "$2" = list ] || exit 2
     [ ! -e "$STUB/server-down" ] || { echo "Error: Failed to connect to cao-server" >&2; exit 1; }
     echo "No active sessions" ;;
+  profile)
+    [ "$2" = show ] || exit 2
+    case $3 in developer | reviewer) ;; *) exit 1 ;; esac ;;
   install)
     [ "$#" -eq 2 ] || exit 2
     echo "install chatter"
@@ -298,13 +301,29 @@ eq "<--agents>
 <--agents>
 <text>" "$(cat "$STUB/launch-args")" "launch arguments with ="
 
+t "a repo profile wins over CAO's profile of the same name"
+crew "$work/crew" --agents developer
+eq "session install install launch " "$(calls)" "calls"
+eq "<--agents>
+<$prefix-developer>" "$(cat "$STUB/launch-args")" "launch arguments"
+
+t "--agents falls back to CAO's own profiles"
+crew "$work/crew" --agents reviewer
+eq 0 "$status" "exit status"
+eq "<--agents>
+<reviewer>" "$(cat "$STUB/launch-args")" "launch arguments"
+has "$err" "using CAO's own profile"
+
 t "--agents errors"
+crew "$work/crew" --agents ./nope.md
+eq 1 "$status" "path exit status"
+eq "" "$(calls)" "calls"
 crew "$work/crew" --agents nope
 eq 1 "$status" "exit status"
 has "$err" "choose one with --agents: developer supervisor"
+eq "profile " "$(calls)" "calls"
 crew "$work/crew" --agents
 eq 1 "$status" "missing value exit status"
-eq "" "$(calls)" "calls"
 
 t "several profiles without a supervisor"
 simple_profile | repo pair developer
