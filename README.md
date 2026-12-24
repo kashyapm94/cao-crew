@@ -22,7 +22,7 @@ then run `cao-crew` anywhere inside the repo to launch CAO with them.
 |---|---|
 | **Set up** | |
 | `uv tool install cli-agent-orchestrator` | Install CAO |
-| `./install.sh` | Install `cao-crew` to `~/.local/bin` |
+| See [Setup](#setup) | Install or update `cao-crew` |
 | `cao-server` | Start the server that all your repos share |
 | **In a repo** | |
 | `cao-crew init` | Create starter supervisor, developer and reviewer profiles |
@@ -49,14 +49,26 @@ You need macOS or Linux, bash 3.2 or later, git, CAO with its own
 [prerequisites](https://github.com/awslabs/cli-agent-orchestrator#prerequisites),
 and at least one agent CLI that CAO supports. Written against CAO 2.6.0.
 
-From a clone of this repo:
+`cao-crew` is a single script. Download it to `~/.local/bin`:
 
 ```bash
-./install.sh
+mkdir -p ~/.local/bin
+curl -fsSL https://raw.githubusercontent.com/kashyapm94/cao-crew/main/cao-crew -o ~/.local/bin/cao-crew
+chmod +x ~/.local/bin/cao-crew
 ```
 
-This copies `cao-crew` to `~/.local/bin` and tells you if that directory is not
-on your `PATH`. Delete `~/.local/bin/cao-crew` to uninstall.
+If your shell can't find `cao-crew`, add this line to your shell profile, such as
+`~/.zshrc` or `~/.bashrc`, and open a new terminal:
+
+```bash
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+To update, run the `curl` command again. To uninstall, delete
+`~/.local/bin/cao-crew`.
+
+If you have a clone of this repo, `./install.sh` copies the script to the same
+place. Run it again after pulling.
 
 ## Usage
 
