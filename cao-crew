@@ -1,0 +1,167 @@
+#!/usr/bin/env bash
+# cao-crew: launch CLI Agent Orchestrator (CAO) with the current repo's profile.
+# Unofficial wrapper, not affiliated with AWS Labs.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Must stay compatible with bash 3.2 and BSD userland (macOS).
+set -euo pipefail
+
+PROFILE=cao-agent.md
+tmp_dir=
+
+die() {
+  printf 'cao-crew: error: %s\n' "$*" >&2
+  exit 1
+}
+
+cleanup() {
+  if [ -n "$tmp_dir" ]; then
+    rm -rf -- "$tmp_dir"
+    tmp_dir=
+  fi
+}
+trap cleanup EXIT
+
+usage() {
+  cat <<'USAGE'
+Usage:
+  cao-crew [CAO LAUNCH ARGS...]  Install this repo's cao-agent.md and launch it
+  cao-crew init                  Create a starter cao-agent.md at the repo root
+  cao-crew --help                Show this help
+
+All other arguments go to `cao launch`; see `cao launch --help`.
+USAGE
+}
+
+# Git's own message stays visible: it explains cases such as "dubious ownership".
+repo_root() {
+  command -v git >/dev/null 2>&1 || die "git not found on PATH"
+  git rev-parse --show-toplevel || die "not inside a git working tree"
+}
+
+# <sanitized folder name>-<CRC of the full path>. CAO only accepts names
+# matching [A-Za-z0-9_-]{1,64}; this is at most 40 + 1 + 10 characters.
+profile_name() {
+  local base sum
+  base=$(printf '%s' "${1##*/}" | LC_ALL=C tr -cs 'A-Za-z0-9_-' '-' | cut -c1-40)
+  while [ "${base#-}" != "$base" ]; do base=${base#-}; done
+  while [ "${base%-}" != "$base" ]; do base=${base%-}; done
+  sum=$(printf '%s' "$1" | cksum | cut -d' ' -f1)
+  printf '%s-%s\n' "${base:-repo}" "$sum"
+}
+
+# Print profile $1 with its top-level frontmatter `name` set to $2.
+# Exits 3 if there is no frontmatter block. Delimiters follow CAO's parser:
+# three or more dashes, optionally preceded by a BOM and blank lines.
+render_profile() {
+  LC_ALL=C awk -v name="$2" '
+    { line = $0; sub(/\r$/, "", line) }
+    state == 0 {
+      if (NR == 1) sub(/^\357\273\277/, "", line)
+      if (line ~ /^[ \t]*$/) next
+      if (line !~ /^---+[ \t]*$/) exit
+      state = 1
+      print "---"
+      next
+    }
+    state == 1 && line ~ /^---+[ \t]*$/ {
+      print indent "name: " name
+      print "---"
+      state = 2
+      next
+    }
+    state == 1 {
+      match(line, /^[ \t]*/)
+      width = RLENGTH
+      content = substr(line, width + 1)
+      if (!seen_key && content != "" && content !~ /^#/) {
+        indent = substr(line, 1, width)
+        seen_key = 1
+      }
+      # Drop the old name, including any continuation lines.
+      if (in_name && (content == "" || width > length(indent))) next
+      in_name = (seen_key && width == length(indent) &&
+        content ~ /^(name|"name"|\047name\047)[ \t]*:([ \t]|$)/)
+      if (in_name) next
+    }
+    { print }
+    END { exit (state == 2 ? 0 : 3) }
+  ' "$1"
+}
+
+starter_profile() {
+  cat <<'STARTER'
+---
+# cao-crew replaces `name` with one unique to this checkout.
+name: cao-agent
+description: Development agent for this repository
+# Which agent CLI runs this profile, e.g. kiro_cli, claude_code, codex.
+# `cao install --help` lists them all. CAO defaults to kiro_cli.
+provider: kiro_cli
+# Tool access: supervisor, developer or reviewer.
+role: developer
+---
+
+You are a development agent working in this repository.
+
+- Read the README and any contributor docs before making changes.
+- Keep changes small and focused on the task.
+- Run the project's tests before saying a task is done.
+STARTER
+}
+
+cmd_init() {
+  local root target
+  [ "$#" -eq 0 ] || die "init takes no arguments"
+  root=$(repo_root) || exit 1
+  target=$root/$PROFILE
+  if [ -e "$target" ] || [ -L "$target" ]; then
+    die "$target already exists; not overwriting it"
+  fi
+  # noclobber makes creation atomic, so a file that appears now is safe too.
+  (set -C && starter_profile >"$target") || die "could not create $target"
+  printf 'Created %s\nEdit it, then run: cao-crew\n' "$target"
+}
+
+cmd_launch() {
+  local root source name status output
+  command -v cao >/dev/null 2>&1 ||
+    die "cao not found on PATH; install it from https://github.com/awslabs/cli-agent-orchestrator"
+  root=$(repo_root) || exit 1
+  source=$root/$PROFILE
+  [ -f "$source" ] || die "$source not found; run 'cao-crew init' to create one"
+  [ -r "$source" ] || die "$source is not readable"
+
+  name=$(profile_name "$root")
+  tmp_dir=$(mktemp -d "${TMPDIR:-/tmp}/cao-crew.XXXXXX") || die "could not create a temp directory"
+  status=0
+  render_profile "$source" "$name" >"$tmp_dir/$name.md" || status=$?
+  case $status in
+    0) ;;
+    3) die "$source has no frontmatter; it must start with a block delimited by '---' lines" ;;
+    *) die "could not process $source" ;;
+  esac
+
+  # `cao session list` needs the server and uses CAO's own host, port and auth
+  # settings, so there is no need to repeat those here.
+  if ! output=$(cao session list 2>&1); then
+    printf '%s\n' "$output" >&2
+    die "cannot reach cao-server; start it in another terminal with: cao-server"
+  fi
+
+  # Progress goes to stderr so stdout holds only the output of `cao launch`.
+  cao install "$tmp_dir/$name.md" >&2 || die "cao install failed for $source"
+  cleanup # exec skips the EXIT trap
+
+  cd -- "$root" || die "cannot enter $root"
+  exec cao launch --agents "$name" "$@"
+}
+
+case ${1-} in
+  init)
+    shift
+    cmd_init "$@"
+    ;;
+  -h | --help) usage ;;
+  *) cmd_launch "$@" ;;
+esac
