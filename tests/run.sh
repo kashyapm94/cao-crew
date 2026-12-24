@@ -235,7 +235,7 @@ crew "$work/empty/sub" init
 eq 0 "$status" "exit status"
 eq "" "$(calls)" "calls"
 starter=$(cat "$work/empty/cao-agent.md")
-has "$starter" "provider: "
+has "$starter" "provider: claude_code"
 crew "$work/empty"
 eq 0 "$status" "launch exit status"
 

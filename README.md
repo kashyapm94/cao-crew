@@ -65,8 +65,8 @@ you would for `cao` itself.
 [CAO agent profile](https://github.com/awslabs/cli-agent-orchestrator/blob/main/docs/agent-profile.md):
 YAML frontmatter, then the agent's instructions. It must have frontmatter.
 
-- `provider` picks the agent CLI, such as `kiro_cli`, `claude_code` or `codex`.
-  CAO uses `kiro_cli` if it is missing, and also if it is misspelled, so look
+- `provider` picks the agent CLI, such as `claude_code`, `codex` or `kiro_cli`.
+  `cao-crew init` sets it to `claude_code`. CAO uses `kiro_cli` if it is missing, and also if it is misspelled, so look
   for an "invalid provider" warning. `cao install --help` lists valid values.
 - `role` or `allowedTools` controls tool access.
 - `name` is replaced on every run, so its value doesn't matter.

@@ -95,9 +95,9 @@ starter_profile() {
 # cao-crew replaces `name` with one unique to this checkout.
 name: cao-agent
 description: Development agent for this repository
-# Which agent CLI runs this profile, e.g. kiro_cli, claude_code, codex.
-# `cao install --help` lists them all. CAO defaults to kiro_cli.
-provider: kiro_cli
+# Which agent CLI runs this profile, e.g. claude_code, codex, kiro_cli.
+# `cao install --help` lists them all. Without this line CAO uses kiro_cli.
+provider: claude_code
 # Tool access: supervisor, developer or reviewer.
 role: developer
 ---
