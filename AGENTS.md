@@ -10,6 +10,8 @@ checkout, then launches one. See [README.md](README.md) for usage and how it wor
 - `cao-crew`: the whole tool, one self-contained script
 - `install.sh`: copies `cao-crew` to `~/.local/bin`
 - `examples/profiles/`: example supervisor, developer and reviewer
+- `docs/profiles.md`: reference for CAO profile parameters and tools; recheck it
+  against CAO when the supported version changes
 - `tests/run.sh`: tests, using a stubbed `cao`
 - `.github/workflows/ci.yml`: shellcheck, and the tests on Linux and macOS
 

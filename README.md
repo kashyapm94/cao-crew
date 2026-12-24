@@ -103,6 +103,9 @@ Each `.md` file in `.cao/profiles/` is a normal
 [CAO agent profile](https://github.com/awslabs/cli-agent-orchestrator/blob/main/docs/agent-profile.md):
 YAML frontmatter, then the agent's instructions. Commit them with the repo.
 
+**[Profile reference](docs/profiles.md)** lists every parameter and every
+`allowedTools` entry.
+
 ```text
 your-repo/
 └── .cao/
