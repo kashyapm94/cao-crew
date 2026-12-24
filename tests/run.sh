@@ -75,9 +75,9 @@ t() {
 }
 # Create repo $1 with profile $2 (default: developer) read from stdin.
 repo() {
-  mkdir -p "$work/$1/.cao/profiles"
+  mkdir -p "$work/$1/.cao/agents"
   git init -q "$work/$1"
-  cat >"$work/$1/.cao/profiles/${2:-developer}.md"
+  cat >"$work/$1/.cao/agents/${2:-developer}.md"
 }
 crc() { printf '%s' "$1" | cksum | cut -d' ' -f1; }
 simple_profile() { printf -- '---\nname: x\ndescription: d\n---\nbody\n'; }
@@ -123,7 +123,7 @@ name: $name
 
 name: body stays
 ---" "$(cat "$STUB/installed.md")" "installed profile"
-has "$(cat "$work/My App.v2/.cao/profiles/developer.md")" "name: original"
+has "$(cat "$work/My App.v2/.cao/agents/developer.md")" "name: original"
 
 t "launch without extra arguments"
 crew "$work/My App.v2"
@@ -132,7 +132,7 @@ eq "<--agents>
 <$name>" "$(cat "$STUB/launch-args")" "launch arguments"
 
 t "edits are reinstalled under the same name"
-printf 'edited\n' >>"$work/My App.v2/.cao/profiles/developer.md"
+printf 'edited\n' >>"$work/My App.v2/.cao/agents/developer.md"
 crew "$work/My App.v2"
 eq "$name" "$(installed_name)" "name"
 has "$(cat "$STUB/installed.md")" "edited"
@@ -239,11 +239,11 @@ t "init creates a usable crew"
 crew "$work/empty/sub" init
 eq 0 "$status" "exit status"
 eq "" "$(calls)" "calls"
-starter=$(cat "$work/empty/.cao/profiles/developer.md")
+starter=$(cat "$work/empty/.cao/agents/developer.md")
 has "$starter" "provider: claude_code"
-eq "developer.md reviewer.md supervisor.md " "$(cd "$work/empty/.cao/profiles" && printf '%s ' *)" "files"
+eq "developer.md reviewer.md supervisor.md " "$(cd "$work/empty/.cao/agents" && printf '%s ' *)" "files"
 for stem in supervisor developer reviewer; do
-  eq "$(cat "$here/examples/profiles/$stem.md")" "$(cat "$work/empty/.cao/profiles/$stem.md")" \
+  eq "$(cat "$here/examples/profiles/$stem.md")" "$(cat "$work/empty/.cao/agents/$stem.md")" \
     "starter $stem differs from the example"
 done
 crew "$work/empty"
@@ -254,12 +254,12 @@ t "init never overwrites"
 crew "$work/empty" init
 eq 1 "$status" "exit status"
 has "$err" "already exists"
-eq "$starter" "$(cat "$work/empty/.cao/profiles/developer.md")" "profile content"
+eq "$starter" "$(cat "$work/empty/.cao/agents/developer.md")" "profile content"
 crew "$work/pair" init
 eq 1 "$status" "exit status with other profiles present"
 git init -q "$work/dangling"
-mkdir -p "$work/dangling/.cao/profiles"
-ln -s "$work/dangling/target" "$work/dangling/.cao/profiles/developer.md"
+mkdir -p "$work/dangling/.cao/agents"
+ln -s "$work/dangling/target" "$work/dangling/.cao/agents/developer.md"
 crew "$work/dangling" init
 eq 1 "$status" "dangling symlink exit status"
 if [ ! -e "$work/dangling/target" ]; then ok; else fail "wrote through a symlink"; fi

@@ -2,7 +2,7 @@
 
 `cao-crew` is a small bash wrapper around
 [CLI Agent Orchestrator](https://github.com/awslabs/cli-agent-orchestrator) (CAO).
-It installs the profiles in a repo's `.cao/profiles/` under names unique to the
+It installs the profiles in a repo's `.cao/agents/` under names unique to the
 checkout, then launches one. See [README.md](README.md) for usage and how it works.
 
 ## Layout
