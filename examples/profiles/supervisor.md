@@ -20,7 +20,8 @@ You supervise work in this repository. You plan and delegate; you do not edit co
 
 ## Workflow
 
-1. Read the README and the relevant code, then break the request into small tasks.
+1. Read the README, if there is one, and the relevant code. Then break the
+   request into small tasks.
 2. Hand each task to `developer`. Include absolute file paths, the expected
    behavior and how to test it.
 3. Hand the result to `reviewer`, with the changed files and a summary of what
