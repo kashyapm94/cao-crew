@@ -74,9 +74,11 @@ cao-crew        # install the repo's profiles and launch one
 ```
 
 `init` creates a `supervisor` that delegates to a `developer` and a `reviewer`.
-It does nothing if the repo already has a profile. With several profiles,
-`cao-crew` launches `supervisor`. For a small task, a single agent is quicker and
-uses fewer tokens. Pick one by its file name:
+It stops without changing anything if the repo already has a profile.
+
+`cao-crew` launches the only profile, or `supervisor` if there are several. If
+there are several and none is called `supervisor`, you have to choose one. For a
+small task, a single agent is quicker and uses fewer tokens. Choose by file name:
 
 ```bash
 cao-crew --agents developer
@@ -137,8 +139,8 @@ reaches only `cao launch`, and some CLIs, including Kiro, need files that
 Instructions can use short names such as `developer`. CAO needs the full
 installed name, so when a repo has several profiles, `cao-crew` adds a list of
 them to the end of each installed copy and says that they take priority. CAO
-does not enforce this; it relies on the agent following the list. If a repo has no profile called
-`developer`, that name means CAO's built-in one.
+does not enforce this; it relies on the agent following the list. If a repo has
+no profile called `developer`, that name means CAO's built-in one.
 
 ## How it works
 
@@ -158,9 +160,9 @@ CAO launches profiles from there. Edit the ones in your repo, not those.
 
 Deleting or renaming a profile, or moving or deleting a checkout, leaves the old
 copy installed. Find it with `cao profile list` and remove it with
-`cao profile remove <name>`. That removes CAO's stored profile only; files
-written for the provider, such as `~/.kiro/agents/<name>.json`, have to be
-deleted by hand.
+`cao profile remove <name>`. That covers CAO's `agent-store` folder only. You may
+also need to delete `~/.aws/cli-agent-orchestrator/agent-context/<name>.md` and
+any file written for the provider, such as `~/.kiro/agents/<name>.json`.
 
 ## Development
 
