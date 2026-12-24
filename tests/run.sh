@@ -235,14 +235,20 @@ for tool in git dirname; do ln -s "$(command -v "$tool")" "$work/nocao/$tool"; d
 eq 1 "$?" "exit status"
 has "$(cat "$work/err")" "cao not found on PATH"
 
-t "init creates a usable profile"
+t "init creates a usable crew"
 crew "$work/empty/sub" init
 eq 0 "$status" "exit status"
 eq "" "$(calls)" "calls"
 starter=$(cat "$work/empty/.cao/profiles/developer.md")
 has "$starter" "provider: claude_code"
+eq "developer.md reviewer.md supervisor.md " "$(cd "$work/empty/.cao/profiles" && printf '%s ' *)" "files"
+for stem in supervisor developer reviewer; do
+  eq "$(cat "$here/examples/profiles/$stem.md")" "$(cat "$work/empty/.cao/profiles/$stem.md")" \
+    "starter $stem differs from the example"
+done
 crew "$work/empty"
 eq 0 "$status" "launch exit status"
+has "$(cat "$STUB/launch-args")" "-supervisor>"
 
 t "init never overwrites"
 crew "$work/empty" init

@@ -25,7 +25,7 @@ then run `cao-crew` anywhere inside the repo to launch CAO with them.
 | `./install.sh` | Install `cao-crew` to `~/.local/bin` |
 | `cao-server` | Start the server that all your repos share |
 | **In a repo** | |
-| `cao-crew init` | Create a starter `.cao/profiles/developer.md` |
+| `cao-crew init` | Create starter supervisor, developer and reviewer profiles |
 | `cao profile validate .cao/profiles/developer.md` | Check a profile for mistakes |
 | `cao-crew` | Install the repo's profiles and launch one |
 | `cao-crew --agents developer` | Launch a specific profile |
@@ -69,12 +69,14 @@ cao-server
 In any repo:
 
 ```bash
-cao-crew init   # once: create a starter .cao/profiles/developer.md
+cao-crew init   # once: create starter profiles in .cao/profiles/
 cao-crew        # install the repo's profiles and launch one
 ```
 
-`init` does nothing if the repo already has a profile. With several profiles,
-`cao-crew` launches `supervisor`. Pick another by its file name:
+`init` creates a `supervisor` that delegates to a `developer` and a `reviewer`.
+It does nothing if the repo already has a profile. With several profiles,
+`cao-crew` launches `supervisor`. For a small task, a single agent is quicker and
+uses fewer tokens. Pick one by its file name:
 
 ```bash
 cao-crew --agents developer
@@ -128,8 +130,7 @@ Set the provider in the profile rather than passing `--provider`. The argument
 reaches only `cao launch`, and some CLIs, including Kiro, need files that
 `cao install` writes for the chosen provider.
 
-[examples/profiles](examples/profiles) has a supervisor that delegates to a
-developer and a reviewer. Copy the files into `.cao/profiles/` to start from them.
+[examples/profiles](examples/profiles) shows the profiles that `init` creates.
 
 ### Delegating between profiles
 

@@ -1,7 +1,7 @@
 ---
 name: developer
 description: Writes code and tests in this repository
-provider: claude_code
+provider: claude_code # or codex, kiro_cli and others; see `cao install --help`
 role: developer
 ---
 
