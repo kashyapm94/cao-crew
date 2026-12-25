@@ -29,6 +29,7 @@ then run `cao-crew` anywhere inside the repo to launch CAO with them.
 | `cao profile validate .cao/agents/developer.md` | Check a profile for mistakes |
 | `cao-crew` | Install the repo's profiles and launch one |
 | `cao-crew --agents developer` | Launch a specific profile |
+| `cao-crew --start-server` | Start `cao-server` first if it isn't running, then launch |
 | `cao-crew --headless --auto-approve "Run the tests"` | Run a task without attaching your terminal |
 | **Running sessions** | |
 | `cao session list` | List sessions from all repos |
@@ -78,6 +79,30 @@ Start the CAO server once, in its own terminal. All your repos can share it.
 cao-server
 ```
 
+Or let `cao-crew --start-server` start it in the background when it isn't
+running. It prints the process ID, the log file and the command to stop it. The
+log is `~/.local/state/cao-crew/server.log`, or under `$XDG_STATE_HOME` if you
+set that. The server keeps running after the session ends, because other repos
+may be using it. To give it options such as `--terminal`, start it yourself.
+
+CAO passes some of the server's environment, such as `AWS_*` variables, to
+sessions in every repo. So that one repo's credentials don't reach another,
+`--start-server` gives the server only machine settings, such as `PATH`, `HOME`
+and proxies, and CAO's own. Pass anything else to the session that needs it:
+
+```bash
+cao-crew --start-server --env AWS_PROFILE=dev
+```
+
+Use `--env` for names and settings rather than secrets, since other users of the
+machine may be able to see command arguments. Variables set in your shell's
+startup files still reach sessions as usual.
+
+Two things can still carry over between repos: `PATH`, including an active
+virtual environment, and the environment of a tmux server that was already
+running. If you run `cao-server` yourself, start it from a shell without
+project variables.
+
 In any repo:
 
 ```bash
@@ -111,7 +136,8 @@ See `cao launch --help` for the options. `cao-crew --help` shows this wrapper's
 own help.
 
 If CAO listens on a different address, set `CAO_API_HOST` and `CAO_API_PORT` as
-you would for `cao` itself.
+you would for `cao` itself. `--start-server` only starts a server on `127.0.0.1` or
+`localhost`.
 
 ## Profiles
 

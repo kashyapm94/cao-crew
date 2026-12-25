@@ -8,8 +8,10 @@ work=$(mktemp -d "${TMPDIR:-/tmp}/cao-crew-tests.XXXXXX")
 work=$(cd -- "$work" && pwd -P) # macOS: /var is a symlink
 trap 'rm -rf -- "$work"' EXIT
 
-unset GIT_DIR GIT_WORK_TREE
+unset GIT_DIR GIT_WORK_TREE CAO_API_HOST CAO_API_PORT XDG_STATE_HOME
 export GIT_CEILING_DIRECTORIES=$work
+# A developer's own settings would show up in messages.
+for name in $(env | sed -nE 's/^((AWS|KIRO|CLAUDE_CODE_USE)_[A-Z_]*)=.*/\1/p'); do unset "$name"; done
 export HOME=$work/home TMPDIR=$work/tmp STUB=$work/stub
 mkdir -p "$HOME" "$TMPDIR" "$STUB" "$work/bin"
 export PATH=$work/bin:$PATH
@@ -20,6 +22,10 @@ echo "$1" >>"$STUB/calls"
 case $1 in
   session)
     [ "$2" = list ] || exit 2
+    if [ -e "$STUB/probe-hangs" ] && [ -e "$STUB/server-pid" ]; then
+      echo "$$" >"$STUB/probe-pid"
+      exec sleep 60
+    fi
     [ ! -e "$STUB/server-down" ] || { echo "Error: Failed to connect to cao-server" >&2; exit 1; }
     echo "No active sessions" ;;
   profile)
@@ -79,7 +85,19 @@ case $1 in
   *) exit 2 ;;
 esac
 STUB_CAO
-chmod +x "$work/bin/cao"
+cat >"$work/bin/cao-server" <<'STUB_SERVER'
+#!/bin/sh
+STUB=$HOME/../stub # cao-crew removes $STUB from the environment
+env >"$STUB/server-env"
+echo "$$" >"$STUB/server-pid"
+pwd -P >"$STUB/server-dir"
+echo "server args: $#"
+[ ! -e "$STUB/other-server" ] || (sleep 3; rm "$STUB/server-down") &
+[ ! -e "$STUB/server-exits" ] || { echo "server failure" >&2; exit 1; }
+[ -e "$STUB/server-hangs" ] || rm "$STUB/server-down"
+exec sleep 60
+STUB_SERVER
+chmod +x "$work/bin/cao" "$work/bin/cao-server"
 
 passed=0 failed=0
 ok() { passed=$((passed + 1)); }
@@ -240,6 +258,84 @@ eq 1 "$status" "exit status"
 has "$err" "cannot reach cao-server"
 has "$err" "Failed to connect"
 eq "profile session " "$(calls)" "calls"
+
+server_log=$HOME/.local/state/cao-crew/server.log
+
+t "--start-server with a running server"
+crew "$work/one/app" --start-server --headless
+eq 0 "$status" "exit status"
+eq "profile session install launch " "$(calls)" "calls"
+eq "<--agents>
+<$(installed_name)>
+<--headless>" "$(cat "$STUB/launch-args")" "launch arguments"
+if [ -e "$STUB/server-pid" ]; then fail "started a second server"; else ok; fi
+
+t "--start-server starts a server that outlives the session"
+touch "$STUB/server-down"
+# The reader sees end-of-file only if the server doesn't hold the pipe open.
+mkfifo "$STUB/pipe"
+(cat "$STUB/pipe" && touch "$STUB/pipe-closed") &
+AWS_PROFILE=secret-value DATABASE_URL=secret-value log=secret-value CAO_LOG_LEVEL=DEBUG https_proxy=proxy \
+  crew "$work/one/app" --start-server --env AWS_PROFILE=dev 3>"$STUB/pipe" 12>&3
+eq 0 "$status" "exit status"
+eq "launch output" "$out" "stdout"
+pid=$(cat "$STUB/server-pid")
+has "$err" "starting cao-server (pid $pid), log: $server_log"
+has "$err" "stop it with: kill $pid"
+has "$err" "not shared with the server: AWS_PROFILE;"
+case $(cat "$STUB/server-env") in *secret-value*) fail "server got the caller's variables" ;; *) ok ;; esac
+has "$(cat "$STUB/server-env")" "CAO_LOG_LEVEL=DEBUG"
+has "$(cat "$STUB/server-env")" "https_proxy=proxy"
+has "$(cat "$STUB/launch-args")" "<AWS_PROFILE=dev>"
+case $err in *secret-value*) fail "printed a variable's value" ;; *) ok ;; esac
+has "$(cat "$server_log")" "server args: 0"
+eq "$HOME" "$(cat "$STUB/server-dir")" "server directory"
+eq "$pid" "$(ps -o pgid= -p "$pid" | tr -d ' ')" "process group"
+kill -HUP "$pid"
+sleep 1
+if [ -e "$STUB/pipe-closed" ]; then ok; else fail "server holds the caller's files open"; fi
+if kill "$pid" 2>/dev/null; then ok; else fail "server did not survive a hangup"; fi
+
+t "--start-server when the server exits"
+touch "$STUB/server-down" "$STUB/server-exits"
+CAO_CREW_SERVER_TIMEOUT=2 crew "$work/one/app" --start-server
+eq 1 "$status" "exit status"
+has "$err" "server failure"
+has "$err" "exited before it was ready; see $server_log"
+case $(calls) in *install* | *launch*) fail "went on without a server" ;; *) ok ;; esac
+
+t "--start-server when another server wins the race"
+touch "$STUB/server-down" "$STUB/server-exits" "$STUB/other-server"
+AWS_PROFILE=x crew "$work/one/app" --start-server
+eq 0 "$status" "exit status"
+eq "launch output" "$out" "stdout"
+has "$err" "started elsewhere"
+case $err in *AWS_PROFILE*) fail "described a server it did not start" ;; *) ok ;; esac
+
+t "--start-server when a request hangs"
+touch "$STUB/server-down" "$STUB/probe-hangs"
+CAO_CREW_SERVER_TIMEOUT=2 crew "$work/one/app" --start-server
+eq 1 "$status" "exit status"
+has "$err" "did not respond within 2 seconds"
+sleep 1
+for file in server-pid probe-pid; do
+  if kill "$(cat "$STUB/$file")" 2>/dev/null; then fail "$file left running"; else ok; fi
+done
+
+t "--start-server when the server never responds"
+touch "$STUB/server-down" "$STUB/server-hangs"
+CAO_CREW_SERVER_TIMEOUT=2 crew "$work/one/app" --start-server
+eq 1 "$status" "exit status"
+has "$err" "did not respond within 2 seconds"
+sleep 1
+if kill "$(cat "$STUB/server-pid")" 2>/dev/null; then fail "server left running"; else ok; fi
+
+t "--start-server with a remote host"
+touch "$STUB/server-down"
+CAO_API_HOST=cao.example.com crew "$work/one/app" --start-server
+eq 1 "$status" "exit status"
+has "$err" "CAO_API_HOST is 'cao.example.com'"
+if [ -e "$STUB/server-pid" ]; then fail "started a server"; else ok; fi
 
 t "install fails"
 touch "$STUB/install-fails"

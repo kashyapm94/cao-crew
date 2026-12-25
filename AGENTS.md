@@ -48,4 +48,7 @@ Add or update a test for every behavior change.
   names. Without it, `developer` means CAO's built-in profile.
 - Changing how names are built orphans every profile already installed.
 - `exec` skips the EXIT trap, so clean up temp files before `exec cao launch`.
+- `--start-server` must leave the server immune to Ctrl-C and a closed terminal,
+  holding none of the caller's file descriptors or project variables. CAO and tmux
+  pass the server's environment to sessions in every repo.
 - Stdout is only for `cao launch` output. Send everything else to stderr.
