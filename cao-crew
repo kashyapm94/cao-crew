@@ -204,6 +204,45 @@ name_table() {
   done
 }
 
+# Stop if a rendered profile ($2-<stem>.md in $tmp_dir) has a provider CAO doesn't
+# know. `cao install` would only warn, then use kiro_cli. $1 is the repo's profile
+# folder and the remaining arguments are the stems.
+check_providers() {
+  local dir=$1 prefix=$2 stem value output status checked=$'\n'
+  shift 2
+  for stem in "$@"; do
+    # CAO's own YAML parser reads the value. A multi-line description comes
+    # before it, so take the last match. "=" tells an empty value from no match.
+    # Match exactly the five spaces CAO prints; any more belong to the value.
+    value=$(cao profile show "$tmp_dir/$prefix-$stem.md" 2>/dev/null |
+      sed -n 's/^  provider:     /=/p' | tail -n 1) || value=
+    # `cao install` may still accept this profile, because it fills in variables
+    # before it parses the YAML. It would then only warn about a bad provider.
+    if [ -z "$value" ]; then
+      printf 'cao-crew: could not check the provider of %s\n' "$dir/$stem.md" >&2
+      continue
+    fi
+    value=${value#=}
+    case $value in
+      '' | '(none)' | None) # None: the key is there without a value
+        printf 'cao-crew: %s has no provider; CAO will use kiro_cli\n' "$dir/$stem.md" >&2
+        continue
+        ;;
+      *\$*) continue ;; # CAO fills in $VAR and ${VAR} when it installs the profile
+    esac
+    case $checked in *$'\n'"$value"$'\n'*) continue ;; esac
+    checked=$checked$value$'\n'
+    # CAO checks --provider before it looks for the file. With a file that does
+    # not exist, a bad provider exits 2, a good one exits 1, and nothing is installed.
+    status=0
+    output=$(cao install --provider="$value" "$tmp_dir/missing.md" 2>&1) || status=$?
+    if [ "$status" -eq 2 ]; then
+      printf '%s\n' "$output" >&2
+      die "$dir/$stem.md has an invalid provider: $value"
+    fi
+  done
+}
+
 cmd_launch() {
   local root dir prefix file stem status output agent='' fallback=true
   local stems args
@@ -276,6 +315,7 @@ cmd_launch() {
     esac
     [ "${#stems[@]}" -eq 1 ] || name_table "$prefix" "${stems[@]}" >>"$file"
   done
+  check_providers "$dir" "$prefix" "${stems[@]}"
 
   # `cao session list` needs the server and uses CAO's own host, port and auth
   # settings, so there is no need to repeat those here.

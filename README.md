@@ -134,9 +134,10 @@ your-repo/
 - File names may use letters, digits, `_` and `-`, up to 32 characters before
   `.md`. Every `.md` file in the folder must have frontmatter.
 - `provider` picks the agent CLI, such as `claude_code`, `codex` or `kiro_cli`.
-  `cao-crew init` sets it to `claude_code`. CAO uses `kiro_cli` if it is missing
-  or misspelled, so look for an "invalid provider" warning.
-  `cao install --help` lists valid values.
+  `cao-crew init` sets it to `claude_code`. If any profile has a misspelled one,
+  `cao-crew` stops before installing anything and shows the valid values (`$VAR`
+  values are not checked). If it is missing, CAO uses `kiro_cli` and `cao-crew`
+  prints a note.
 - `role` or `allowedTools` controls tool access.
 - `name` is replaced on every run, so its value doesn't matter.
 

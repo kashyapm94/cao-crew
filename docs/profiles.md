@@ -110,7 +110,7 @@ Most profiles need only the first table.
 |---|---|---|
 | `name` | text | Profile name. `cao-crew` replaces it on every run, but `cao profile validate` requires it |
 | `description` | text | Short summary, shown in `cao profile list` |
-| `provider` | text | Agent CLI to run: `claude_code`, `codex`, `kiro_cli`, `copilot_cli`, `opencode_cli`, `cursor_cli`, `antigravity_cli`, `grok_cli`, `kimi_cli`, `qwen_cli`, `hermes`, `omp` or `mcode`. Missing or misspelled values mean `kiro_cli` |
+| `provider` | text | Agent CLI to run: `claude_code`, `codex`, `kiro_cli`, `copilot_cli`, `opencode_cli`, `cursor_cli`, `antigravity_cli`, `grok_cli`, `kimi_cli`, `qwen_cli`, `hermes`, `omp` or `mcode`. Missing or misspelled values mean `kiro_cli`, but `cao-crew` stops on a misspelled one |
 | `model` | text | Model to use, as the provider's CLI names it. Defaults to the CLI's own choice. Not every provider uses it |
 | `role` | text | Preset set of tools. See [Roles](#roles) |
 | `allowedTools` | list | Exact set of tools. Overrides `role`. See [Tools](#tools-allowedtools) |
