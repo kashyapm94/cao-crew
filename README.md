@@ -154,12 +154,30 @@ them to the end of each installed copy and says that they take priority. CAO
 does not enforce this; it relies on the agent following the list. If a repo has
 no profile called `developer`, that name means CAO's built-in one.
 
+## What a session looks like
+
+With the starter profiles:
+
+1. `cao-crew` opens a session with the supervisor. The other agents aren't
+   running yet.
+2. You give the supervisor a task.
+3. It asks CAO to start the developer, who writes the code and runs the tests.
+4. It asks the reviewer to check the result, and sends any problems back to the
+   developer.
+5. It reports what changed and what is still open.
+
+```text
+You → Supervisor → Developer (writes code)
+                 → Reviewer  (checks it)
+You ← Supervisor (final report)
+```
+
 ## How it works
 
 1. Finds the repo root with git.
 2. Names each profile after the folder, a checksum of the full path and the
    profile's file name, such as `my-app-2867951296-developer`. Clones and
-   worktrees each get their own.
+   worktrees each get their own, and two repos can each have a `developer`.
 3. Writes temporary copies with those names, runs `cao install` on each and
    deletes the copies.
 4. Runs `cao launch --agents <name>` from the repo root.
