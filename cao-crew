@@ -8,6 +8,7 @@ set -euo pipefail
 
 PROFILE_DIR=.cao/agents
 tmp_dir=
+probe_pid=
 
 die() {
   printf 'cao-crew: error: %s\n' "$*" >&2
@@ -15,6 +16,10 @@ die() {
 }
 
 cleanup() {
+  if [ -n "$probe_pid" ]; then
+    kill -9 "$probe_pid" 2>/dev/null || true
+    probe_pid=
+  fi
   if [ -n "$tmp_dir" ]; then
     rm -rf -- "$tmp_dir"
     tmp_dir=
@@ -25,7 +30,7 @@ trap cleanup EXIT
 usage() {
   cat <<'USAGE'
 Usage:
-  cao-crew [--agents PROFILE] [CAO LAUNCH ARGS...]
+  cao-crew [--agents PROFILE] [--start-server] [CAO LAUNCH ARGS...]
   cao-crew init
   cao-crew --help
 
@@ -34,6 +39,10 @@ Installs every profile in this repo's .cao/agents/ and launches one of them.
   --agents PROFILE  Profile to launch, by file name without .md. Default: the
                     only profile, or "supervisor" if there are several.
                     A name not in this repo falls back to CAO's own profiles.
+  --start-server    Start cao-server in the background if it isn't running. It
+                    keeps running after the session ends. It doesn't get this
+                    shell's project variables, such as AWS_PROFILE; pass those
+                    to this repo's session with --env NAME=VALUE.
   init              Create starter supervisor, developer and reviewer profiles
 
 All other arguments go to `cao launch`; see `cao launch --help`.
@@ -243,8 +252,119 @@ check_providers() {
   done
 }
 
+# Whether cao-server answers before $SECONDS reaches $1, or within 3 seconds if
+# that is later. CAO sets no timeout on this request, and macOS has no `timeout`.
+server_responds() {
+  local status=0 limit=$((SECONDS + 3))
+  [ "$1" -le "$limit" ] || limit=$1
+  cao session list >"$tmp_dir/probe" 2>&1 &
+  probe_pid=$!
+  while kill -0 "$probe_pid" 2>/dev/null; do
+    if [ "$SECONDS" -ge "$limit" ]; then
+      # Not TERM: until the child runs cao, that would run our EXIT trap in it.
+      kill -9 "$probe_pid" 2>/dev/null || true
+      break
+    fi
+    sleep 0.2
+  done
+  wait "$probe_pid" 2>/dev/null || status=$?
+  probe_pid=
+  return "$status"
+}
+
+# Start cao-server in the background and wait until it responds. It outlives this
+# session, because other repos may be using it by then.
+start_server() {
+  local host=${CAO_API_HOST-127.0.0.1} log pid deadline name dropped='' alive=true
+  local timeout=${CAO_CREW_SERVER_TIMEOUT:-30} # tests shorten the wait
+  local clean
+  clean=(env)
+  case $host in
+    127.0.0.1 | localhost) ;;
+    *) die "cannot reach cao-server, and --start-server only starts one on this machine, but CAO_API_HOST is '$host'" ;;
+  esac
+  command -v cao-server >/dev/null 2>&1 || die "cao-server not found on PATH"
+
+  log=${XDG_STATE_HOME:-$HOME/.local/state}/cao-crew/server.log
+  mkdir -p -- "${log%/*}" || die "could not create ${log%/*}"
+  # Append: a server that is already running may still be writing to this file.
+  (umask 077 && : >>"$log") || die "could not write to $log"
+
+  # CAO passes some of the server's variables to sessions in every repo, and tmux
+  # passes all of them if the server is what starts it. Keep only settings for the
+  # machine and for CAO, so one repo's credentials don't reach another. Use `env -u`
+  # because `unset` misses a variable that has the same name as one of our locals.
+  while IFS= read -r name; do
+    case $name in
+      '' | _ | HOME | PATH | SHELL | USER | LOGNAME | LANG | LANGUAGE | LC_* | TZ | TERM | TMPDIR | TMUX_TMPDIR) ;;
+      SSH_AUTH_SOCK | DISPLAY | WAYLAND_DISPLAY | XAUTHORITY | DBUS_SESSION_BUS_ADDRESS | XDG_*) ;;
+      [Hh][Tt][Tt][Pp]_[Pp][Rr][Oo][Xx][Yy] | [Hh][Tt][Tt][Pp][Ss]_[Pp][Rr][Oo][Xx][Yy]) ;;
+      [Aa][Ll][Ll]_[Pp][Rr][Oo][Xx][Yy] | [Nn][Oo]_[Pp][Rr][Oo][Xx][Yy]) ;;
+      SSL_CERT_FILE | SSL_CERT_DIR | REQUESTS_CA_BUNDLE | NODE_EXTRA_CA_CERTS) ;;
+      CAO_* | KIRO_HOME | QWEN_HOME | QWEN_RUNTIME_DIR | GROK_HOME | MINIMAX_DATA_DIR) ;;
+      DO_NOT_TRACK | OTEL_SDK_DISABLED) ;;
+      *)
+        clean+=(-u "$name")
+        case $name in AWS_* | KIRO_* | CLAUDE_CODE_USE_*) dropped="$dropped $name" ;; esac
+        ;;
+    esac
+  done < <(env | LC_ALL=C sed -n 's/^\([^=]*\)=.*/\1/p')
+
+  # `set -m` gives the server its own process group, so Ctrl-C doesn't reach it.
+  # It inherits the ignored HUP, so closing the terminal doesn't stop it either.
+  # macOS has no setsid command. The server must not keep this repo as its folder.
+  pid=$(
+    cd -- "$HOME" || exit 1
+    trap '' HUP
+    # Close the caller's other files. Otherwise a pipe among them stays open for
+    # as long as the server runs. 255 is bash's own and is not inherited.
+    for fd in /dev/fd/*; do
+      fd=${fd##*/}
+      case $fd in
+        0 | 1 | 2 | 255 | *[!0-9]*) ;;
+        *) eval "exec $fd>&-" ;;
+      esac
+    done
+    set -m
+    "${clean[@]}" cao-server </dev/null >>"$log" 2>&1 &
+    printf '%s\n' "$!"
+  ) || die "could not start cao-server"
+  printf 'cao-crew: starting cao-server (pid %s), log: %s\n' "$pid" "$log" >&2
+
+  deadline=$((SECONDS + timeout))
+  while :; do
+    if server_responds "$deadline"; then
+      if kill -0 "$pid" 2>/dev/null; then
+        printf 'cao-crew: it keeps running after this session; stop it with: kill %s\n' "$pid" >&2
+        [ -z "$dropped" ] ||
+          printf 'cao-crew: not shared with the server:%s; if this repo needs one, pass --env NAME=VALUE\n' "$dropped" >&2
+      else
+        printf 'cao-crew: using a cao-server that was started elsewhere\n' >&2
+      fi
+      return
+    fi
+    # CAO allows one server, and the loser of a race exits before the winner
+    # responds. So give another server a little time before giving up.
+    if $alive && ! kill -0 "$pid" 2>/dev/null; then
+      alive=false
+      printf 'cao-crew: cao-server exited; checking whether another one is starting\n' >&2
+      [ "$deadline" -le "$((SECONDS + 10))" ] || deadline=$((SECONDS + 10))
+    fi
+    [ "$SECONDS" -lt "$deadline" ] || break
+    sleep 1
+  done
+
+  cat "$tmp_dir/probe" >&2
+  if ! $alive; then
+    tail -n 40 "$log" >&2
+    die "cao-server exited before it was ready; see $log"
+  fi
+  kill "$pid" 2>/dev/null || true
+  die "cao-server did not respond within $timeout seconds, so it was stopped; see $log"
+}
+
 cmd_launch() {
-  local root dir prefix file stem status output agent='' fallback=true
+  local root dir prefix file stem status output agent='' fallback=true start_server=false
   local stems args
   stems=() args=()
 
@@ -256,6 +376,7 @@ cmd_launch() {
         shift
         ;;
       --agents=*) agent=${1#--agents=} ;;
+      --start-server) start_server=true ;;
       --)
         args+=("$@")
         break
@@ -320,8 +441,12 @@ cmd_launch() {
   # `cao session list` needs the server and uses CAO's own host, port and auth
   # settings, so there is no need to repeat those here.
   if ! output=$(cao session list 2>&1); then
-    printf '%s\n' "$output" >&2
-    die "cannot reach cao-server; start it in another terminal with: cao-server"
+    if $start_server; then
+      start_server
+    else
+      printf '%s\n' "$output" >&2
+      die "cannot reach cao-server; start it in another terminal with: cao-server (or use --start-server)"
+    fi
   fi
 
   # Progress goes to stderr so stdout holds only the output of `cao launch`.
