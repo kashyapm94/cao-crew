@@ -272,6 +272,30 @@ server_responds() {
   return "$status"
 }
 
+# Start cao-server for start_server, whose $clean and $log it uses, and print its
+# PID. Run it in a subshell. It is a function because bash 3.2 can't parse a
+# `case` written directly inside $(...).
+spawn_server() {
+  local fd
+  # `set -m` gives the server its own process group, so Ctrl-C doesn't reach it.
+  # It inherits the ignored HUP, so closing the terminal doesn't stop it either.
+  # macOS has no setsid command. The server must not keep this repo as its folder.
+  cd -- "$HOME" || exit 1
+  trap '' HUP
+  # Close the caller's other files. Otherwise a pipe among them stays open for
+  # as long as the server runs. 255 is bash's own and is not inherited.
+  for fd in /dev/fd/*; do
+    fd=${fd##*/}
+    case $fd in
+      0 | 1 | 2 | 255 | *[!0-9]*) ;;
+      *) eval "exec $fd>&-" ;;
+    esac
+  done
+  set -m
+  "${clean[@]}" cao-server </dev/null >>"$log" 2>&1 &
+  printf '%s\n' "$!"
+}
+
 # Start cao-server in the background and wait until it responds. It outlives this
 # session, because other repos may be using it by then.
 start_server() {
@@ -310,25 +334,7 @@ start_server() {
     esac
   done < <(env | LC_ALL=C sed -n 's/^\([^=]*\)=.*/\1/p')
 
-  # `set -m` gives the server its own process group, so Ctrl-C doesn't reach it.
-  # It inherits the ignored HUP, so closing the terminal doesn't stop it either.
-  # macOS has no setsid command. The server must not keep this repo as its folder.
-  pid=$(
-    cd -- "$HOME" || exit 1
-    trap '' HUP
-    # Close the caller's other files. Otherwise a pipe among them stays open for
-    # as long as the server runs. 255 is bash's own and is not inherited.
-    for fd in /dev/fd/*; do
-      fd=${fd##*/}
-      case $fd in
-        0 | 1 | 2 | 255 | *[!0-9]*) ;;
-        *) eval "exec $fd>&-" ;;
-      esac
-    done
-    set -m
-    "${clean[@]}" cao-server </dev/null >>"$log" 2>&1 &
-    printf '%s\n' "$!"
-  ) || die "could not start cao-server"
+  pid=$(spawn_server) || die "could not start cao-server"
   printf 'cao-crew: starting cao-server (pid %s), log: %s\n' "$pid" "$log" >&2
 
   deadline=$((SECONDS + timeout))
