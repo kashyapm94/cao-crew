@@ -24,8 +24,45 @@ case $1 in
     echo "No active sessions" ;;
   profile)
     [ "$2" = show ] || exit 2
-    case $3 in developer | reviewer) ;; *) exit 1 ;; esac ;;
+    case $3 in
+      developer | reviewer) ;;
+      *.md)
+        [ ! -e "$STUB/show-fails" ] || { echo "Error: Error reading profile" >&2; exit 1; }
+        [ ! -e "$STUB/show-empty" ] || exit 0
+        # Like CAO, print the description first, which can span several lines.
+        printf 'Profile: %s\n  name:         x\n  description:  d\n' "$3"
+        cat "$STUB/description" 2>/dev/null
+        printf '  role:         (none)\n'
+        # CAO prints "(none)" for no key and "None" for a key without a value.
+        awk '
+          /^---$/ && ++dashes == 2 { exit }
+          /^provider:/ {
+            found = 1
+            sub(/^provider:[ ]*/, ""); sub(/[ ]*#.*/, "")
+            if ($0 == "") $0 = "None"
+            gsub(/"/, "")
+            print "  provider:     " $0
+          }
+          END { if (!found) print "  provider:     (none)" }
+        ' "$3"
+        printf '  prompt:       4 chars\n' ;;
+      *) exit 1 ;;
+    esac ;;
   install)
+    case $2 in
+      --provider=*)
+        [ "$#" -eq 3 ] || exit 2
+        echo "${2#--provider=}" >>"$STUB/probes"
+        case ${2#--provider=} in
+          claude_code | codex | kiro_cli) ;;
+          *)
+            echo "Error: Invalid value for '--provider': '${2#--provider=}' is not one of 'kiro_cli', 'claude_code'." >&2
+            exit 2 ;;
+        esac
+        case $3 in *.md) ;; *) exit 0 ;; esac
+        [ -e "$3" ] || { echo "Error: File not found: $3" >&2; exit 1; }
+        exit 0 ;;
+    esac
     [ "$#" -eq 2 ] || exit 2
     echo "install chatter"
     printf '%s\n' "$2" >"$STUB/install-path"
@@ -101,7 +138,7 @@ crew "$work/My App.v2/a/b" --headless --auto-approve "two words" ""
 eq 0 "$status" "exit status"
 name=$(installed_name)
 eq "My-App-v2-$(crc "$work/My App.v2")-developer" "$name" "name"
-eq "session install launch " "$(calls)" "calls"
+eq "profile install session install launch " "$(calls)" "calls"
 eq "$work/My App.v2" "$(cat "$STUB/launch-dir")" "launch directory"
 eq "<--agents>
 <$name>
@@ -202,14 +239,14 @@ crew "$work/one/app"
 eq 1 "$status" "exit status"
 has "$err" "cannot reach cao-server"
 has "$err" "Failed to connect"
-eq "session " "$(calls)" "calls"
+eq "profile session " "$(calls)" "calls"
 
 t "install fails"
 touch "$STUB/install-fails"
 crew "$work/one/app"
 eq 1 "$status" "exit status"
 has "$err" "cao install failed"
-eq "session install " "$(calls)" "calls"
+eq "profile session install " "$(calls)" "calls"
 
 t "not a git repo"
 mkdir -p "$work/plain"
@@ -280,7 +317,7 @@ done
 prefix=crew-$(crc "$work/crew")
 crew "$work/crew" --headless hi
 eq 0 "$status" "exit status"
-eq "session install install launch " "$(calls)" "calls"
+eq "profile profile session install install launch " "$(calls)" "calls"
 eq "<--agents>
 <$prefix-supervisor>
 <--headless>
@@ -309,7 +346,7 @@ eq "<--agents>
 
 t "a repo profile wins over CAO's profile of the same name"
 crew "$work/crew" --agents developer
-eq "session install install launch " "$(calls)" "calls"
+eq "profile profile session install install launch " "$(calls)" "calls"
 eq "<--agents>
 <$prefix-developer>" "$(cat "$STUB/launch-args")" "launch arguments"
 
@@ -346,6 +383,90 @@ crew "$work/pair" --agents reviewer
 eq 1 "$status" "exit status"
 has "$err" "zzz.md has no frontmatter"
 eq "" "$(calls)" "calls"
+
+# Create profile $2 in repo $1 with frontmatter line $3.
+provider_profile() { printf -- '---\nname: x\n%s\n---\nbody\n' "$3" | repo "$1" "$2"; }
+
+t "misspelled provider"
+provider_profile badprov developer "provider: claud_code"
+crew "$work/badprov"
+eq 1 "$status" "exit status"
+has "$err" "$work/badprov/.cao/agents/developer.md has an invalid provider: claud_code"
+has "$err" "is not one of 'kiro_cli', 'claude_code'"
+eq "" "$out" "stdout"
+eq "profile install " "$(calls)" "calls"
+if [ ! -e "$STUB/install-path" ]; then ok; else fail "installed a profile"; fi
+
+t "leading space in a provider is kept"
+provider_profile spaceprov developer 'provider: " claude_code"'
+crew "$work/spaceprov"
+eq 1 "$status" "exit status"
+has "$err" "developer.md has an invalid provider:  claude_code"
+eq " claude_code" "$(cat "$STUB/probes")" "probed values"
+eq "profile install " "$(calls)" "calls"
+
+t "misspelled provider in another profile stops all installs"
+provider_profile badother developer "provider: claude_code"
+provider_profile badother reviewer "provider: claud_code"
+crew "$work/badother" --agents developer
+eq 1 "$status" "exit status"
+has "$err" "reviewer.md has an invalid provider: claud_code"
+eq "profile install profile install " "$(calls)" "calls"
+if [ ! -e "$STUB/install-path" ]; then ok; else fail "installed a profile"; fi
+
+for line in "description: d" "provider:" 'provider: ""'; do
+  t "no provider: $line"
+  provider_profile noprov developer "$line"
+  crew "$work/noprov"
+  eq 0 "$status" "exit status"
+  has "$err" "$work/noprov/.cao/agents/developer.md has no provider; CAO will use kiro_cli"
+  eq "launch output" "$out" "stdout"
+  eq "profile session install launch " "$(calls)" "calls"
+done
+
+for line in "provider: codex # or kiro_cli" 'provider: "codex"'; do
+  t "valid provider: $line"
+  provider_profile goodprov developer "$line"
+  crew "$work/goodprov"
+  eq 0 "$status" "exit status"
+  eq "install chatter" "$err" "stderr"
+  eq "codex" "$(cat "$STUB/probes")" "probed values"
+done
+
+for line in 'provider: ${MY_PROVIDER}' 'provider: $MY_PROVIDER'; do
+  t "placeholder provider is not checked: $line"
+  provider_profile varprov developer "$line"
+  crew "$work/varprov"
+  eq 0 "$status" "exit status"
+  eq "install chatter" "$err" "stderr"
+  eq "profile session install launch " "$(calls)" "calls"
+done
+
+t "a description that looks like a provider is ignored"
+printf '  provider:     claud_code\n' >"$STUB/description"
+crew "$work/goodprov"
+eq 0 "$status" "exit status"
+eq "codex" "$(cat "$STUB/probes")" "probed values"
+
+for flag in show-fails show-empty; do
+  t "an unreadable provider prints a note: $flag"
+  touch "$STUB/$flag"
+  crew "$work/badprov"
+  eq 0 "$status" "exit status"
+  eq "cao-crew: could not check the provider of $work/badprov/.cao/agents/developer.md
+install chatter" "$err" "stderr"
+  eq "launch output" "$out" "stdout"
+  eq "profile session install launch " "$(calls)" "calls"
+done
+
+t "a shared provider is checked once"
+provider_profile shared supervisor "provider: codex"
+provider_profile shared developer "provider: claude_code"
+provider_profile shared reviewer "provider: codex"
+crew "$work/shared"
+eq 0 "$status" "exit status"
+eq "claude_code
+codex" "$(cat "$STUB/probes")" "probed values"
 
 for stem in "has space" dot.ted "$long$long$long-xx"; do
   t "bad profile file name: $stem"
