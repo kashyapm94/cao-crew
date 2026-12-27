@@ -586,6 +586,12 @@ done
 crew "$work/example"
 eq 0 "$status" "exit status"
 
+t "skill"
+eq "$(cat "$here/docs/profiles.md")" "$(cat "$here/skills/cao-crew/references/profiles.md")" \
+  "references/profiles.md differs from docs/profiles.md"
+# Agents find a skill by its frontmatter, and the name must match the folder.
+eq "--- name: cao-crew" "$(sed -n 1,2p "$here/skills/cao-crew/SKILL.md" | paste -sd ' ' -)" "frontmatter"
+
 t "install.sh"
 out=$("$BASH" "$here/install.sh")
 eq 0 "$?" "exit status"
