@@ -95,18 +95,21 @@ cao-crew --agents supervisor --headless --auto-approve --async \
   several.
 - Other arguments go to `cao launch`; see `cao launch --help`.
 
-CAO adds `cao-` to the session name. Use the full name, which the launch prints:
+CAO adds `cao-` to the session name. Use the full name, which the launch prints,
+in later commands:
 
 ```bash
-cao session status cao-fix-login --workers   # the workers; omit --workers for the lead agent
-cao session send cao-fix-login "Also update the changelog" --async
-cao shutdown --session cao-fix-login         # immediate, no confirmation
+cao session status cao-fix-login --workers
+cao shutdown --session cao-fix-login    # immediate, no confirmation
 ```
 
-A timeout doesn't mean the task failed. Check the status before you send
-anything again, or the work may be done twice. When the session finishes, check
-the result yourself, for example with `git diff` and the tests, before you
-report it. Then offer to stop the session.
+For sending messages, reading statuses and other session commands, run
+`cao --skill`, which prints CAO's own guide for the installed version. Keep
+launching with `cao-crew`, not the `cao launch` or `cao agent handoff` it
+suggests, because those don't install this repo's profiles.
+
+When the session finishes, check the result yourself, for example with
+`git diff` and the tests, before you report it. Then offer to stop the session.
 
 ## Traps
 
@@ -116,6 +119,11 @@ report it. Then offer to stop the session.
 - **Unknown names fall back.** `--agents NAME` uses CAO's own profile if the name
   isn't in `.cao/agents/`, and says so on stderr. Plain `cao launch` never looks
   in `.cao/agents/`.
+- **Finished workers disappear.** CAO deletes a worker after a handoff, so checking
+  it by ID fails with "Failed to connect to cao-server: 404". The server is fine;
+  check the session instead.
+- **A timeout isn't a failure.** Check the status before you send anything again,
+  or the work may be done twice.
 - **Running sessions keep their old profile.** Edits apply from the next launch.
 - **Old copies stay installed** after a profile is renamed or deleted, or the
   checkout is moved. Find them with `cao profile list`, and ask before running
