@@ -38,6 +38,7 @@ then run `cao-crew` anywhere inside the repo to launch CAO with them.
 | `cao shutdown --session <session>` | Stop one session, without asking first |
 | `cao shutdown --all` | Stop every session, **in all repos**, without asking first |
 | **Clean up** | |
+| `cao-crew clean` | Remove installed profiles whose source file is gone |
 | `cao profile list` | List installed profiles |
 | `cao profile remove <name>` | Remove an installed profile |
 
@@ -225,7 +226,8 @@ You ← Supervisor (final report)
    profile's file name, such as `my-app-2867951296-developer`. Clones and
    worktrees each get their own, and two repos can each have a `developer`.
 3. Writes temporary copies with those names, runs `cao install` on each and
-   deletes the copies.
+   deletes the copies. It records each name, source file and provider in
+   `~/.local/state/cao-crew/profiles`, or under `$XDG_STATE_HOME`.
 4. Runs `cao launch --agents <name>` from the repo root.
 
 Profiles are reinstalled on every run, so edits apply to the next launch. The
@@ -235,10 +237,26 @@ files in your repo and CAO's settings are not changed.
 CAO launches profiles from there. Edit the ones in your repo, not those.
 
 Deleting or renaming a profile, or moving or deleting a checkout, leaves the old
-copy installed. Find it with `cao profile list` and remove it with
-`cao profile remove <name>`. That covers CAO's `agent-store` folder only. You may
-also need to delete `~/.aws/cli-agent-orchestrator/agent-context/<name>.md` and
-any file written for the provider, such as `~/.kiro/agents/<name>.json`.
+copy installed. `cao-crew clean` lists those and deletes them if you agree. It
+works from any folder and needs no server, only a terminal to ask you on.
+
+- Run it with the same `CAO_HOME_DIR`, `CAO_AGENTS_DIR` and `XDG_STATE_HOME` as
+  you launch with. If it finds none of a profile's files, it keeps the record and
+  exits with status 1. If it warns that a Kiro file may be in another
+  `CAO_AGENTS_DIR`, delete that file, or CAO may refuse to install the name again.
+- A checkout on a drive that isn't mounted, or switched to a branch without the
+  profiles, also makes them look deleted. If you delete them, the next launch
+  with the profiles back installs them again.
+- An `agent.<name>` entry that CAO added to `~/.aws/opencode/opencode.json` for
+  OpenCode stays.
+- If you moved CAO's `agents.dirs.cao_installed` folder, it tells you which files
+  to delete there.
+
+It only knows profiles installed since `cao-crew` started recording them. Remove
+older leftovers by hand: find them with `cao profile list`, run
+`cao profile remove <name>`, then delete
+`~/.aws/cli-agent-orchestrator/agent-context/<name>.md` and any file written for
+the provider, such as `~/.kiro/agents/<name>.json`.
 
 ## Development
 
@@ -246,6 +264,8 @@ any file written for the provider, such as `~/.kiro/agents/<name>.json`.
 tests/run.sh                                  # uses a stubbed cao
 shellcheck cao-crew install.sh tests/run.sh
 ```
+
+The tests need `python3`.
 
 ## License
 

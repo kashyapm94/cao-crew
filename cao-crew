@@ -32,6 +32,7 @@ usage() {
 Usage:
   cao-crew [--agents PROFILE] [--start-server] [CAO LAUNCH ARGS...]
   cao-crew init
+  cao-crew clean
   cao-crew --help
 
 Installs every profile in this repo's .cao/agents/ and launches one of them.
@@ -44,6 +45,9 @@ Installs every profile in this repo's .cao/agents/ and launches one of them.
                     shell's project variables, such as AWS_PROFILE; pass those
                     to this repo's session with --env NAME=VALUE.
   init              Create starter supervisor, developer and reviewer profiles
+  clean             Remove installed profiles whose source file is gone. Lists
+                    them and asks first, so it needs a terminal. It only knows
+                    profiles that cao-crew recorded when it installed them.
 
 All other arguments go to `cao launch`; see `cao launch --help`.
 USAGE
@@ -198,6 +202,199 @@ cmd_init() {
   printf 'Edit them, then run: cao-crew\n'
 }
 
+# One record per installed profile, named after it: the provider on the first
+# line, then the source file. `clean` considers nothing else.
+records_dir() {
+  printf '%s\n' "${XDG_STATE_HOME:-$HOME/.local/state}/cao-crew/profiles"
+}
+
+# Record that profile $1, for provider $2, is installed from file $3.
+record_profile() {
+  local records tmp=''
+  records=$(records_dir)
+  # The temp name has a ".", so `clean` never takes it for a record. `mv` would
+  # move it into a directory of the record's name and report success.
+  if mkdir -p -- "$records" && [ ! -d "$records/$1" ] &&
+    tmp=$(mktemp "$records/.tmp.XXXXXX") &&
+    printf '%s\n%s' "$2" "$3" >"$tmp" &&
+    mv -f -- "$tmp" "$records/$1"; then
+    return 0
+  fi
+  [ -z "$tmp" ] || rm -f -- "${tmp:?}" || true
+  printf "cao-crew: warning: could not record %s in %s; 'cao-crew clean' may not find it\n" \
+    "$1" "$records" >&2
+}
+
+# Set $provider and $source from record $1. Fails unless $source is a profile
+# file that would be installed under the record's name, so that a damaged record
+# can't point at other files or make a live profile look deleted.
+read_record() {
+  local LC_ALL=C name=${1##*/} content stem root
+  case $name in '' | *[!A-Za-z0-9_-]*) return 1 ;; esac
+  [ "${#name}" -le 64 ] && [ -f "$1" ] || return 1
+  content=$(cat -- "$1" && printf x) || return 1
+  content=${content%x}
+  case $content in *$'\n'*) ;; *) return 1 ;; esac
+  provider=${content%%$'\n'*}
+  source=${content#*$'\n'}
+  stem=${source##*/}
+  stem=${stem%.md}
+  case $stem in '' | *[!A-Za-z0-9_-]*) return 1 ;; esac
+  root=${source%"/$PROFILE_DIR/$stem.md"}
+  [ "$root" != "$source" ] && [ "${root#/}" != "$root" ] || return 1
+  [ "$name" = "$(name_prefix "$root")-$stem" ]
+}
+
+# CAO's data folder, found the way CAO finds it.
+cao_home() {
+  local dir=${CAO_HOME_DIR-}
+  dir=${dir#"${dir%%[![:space:]]*}"}
+  dir=${dir%"${dir##*[![:space:]]}"}
+  # shellcheck disable=SC2088 # matching a literal "~", which CAO expands
+  case $dir in
+    '') dir=$HOME/.aws/cli-agent-orchestrator ;;
+    '~') dir=$HOME ;;
+    '~/'*) dir=$HOME/${dir#??} ;;
+  esac
+  printf '%s\n' "$dir"
+}
+
+# Succeed only if source file $1 is surely gone. Fails with 1 if it is there, and
+# with 2 if that can't be checked: a folder above it can't be searched, or is a
+# symlink that doesn't resolve. Both also make -e false.
+source_gone() {
+  local dir=$1
+  if [ -e "$1" ] || [ -L "$1" ]; then return 1; fi
+  while [ ! -e "$dir" ] && [ ! -L "$dir" ] && [ "$dir" != / ]; do
+    dir=${dir%/*}
+    dir=${dir:-/}
+  done
+  if { [ -L "$dir" ] && [ ! -e "$dir" ]; } || { [ -d "$dir" ] && [ ! -x "$dir" ]; }; then
+    printf 'cao-crew: cannot check %q; keeping its profile\n' "$1" >&2
+    return 2
+  fi
+}
+
+# Whether any of the given files is there.
+any_exists() {
+  local file
+  for file in "$@"; do
+    if [ -e "$file" ] || [ -L "$file" ]; then return 0; fi
+  done
+  return 1
+}
+
+# Set the caller's `files` to all that `cao install` can write for profile $1,
+# with CAO's data in $2: the store copy, the context copy, then provider files.
+# All providers are listed, because a profile's provider can change. The shared
+# opencode.json is left alone.
+installed_files() {
+  files=("${2:?}/agent-store/${1:?}.md"
+    "${2:?}/agent-context/${1:?}.md"
+    "${CAO_AGENTS_DIR:-${HOME:?}/.kiro/agents}/${1:?}.json"
+    "${HOME:?}/.copilot/agents/${1:?}.agent.md"
+    "${HOME:?}/.aws/opencode/agents/${1:?}.md")
+}
+
+# Delete the `files` of profile $1. CAO takes the context copy as proof that the
+# provider files are its own, so that goes last, and only if the rest went.
+remove_installed() {
+  local file ok=true
+  for file in "${files[@]:2}"; do
+    rm -f -- "${file:?}" || ok=false
+  done
+  # `cao profile remove` fails if the profile is already gone, as on a retry.
+  if any_exists "${files[0]}"; then
+    cao profile remove --yes "${1:?}" >&2 || ok=false
+  fi
+  $ok && rm -f -- "${files[1]:?}"
+}
+
+cmd_clean() {
+  local records record provider source name answer home dirs context status=0 i
+  local names sources providers files gone
+  names=() sources=() providers=()
+  [ "$#" -eq 0 ] || die "clean takes no arguments"
+  command -v cao >/dev/null 2>&1 || die "cao not found on PATH"
+  records=$(records_dir)
+  [ ! -d "$records" ] || [ -r "$records" ] || die "cannot read $records"
+
+  for record in "$records"/*; do
+    [ -e "$record" ] || [ -L "$record" ] || continue # unmatched glob
+    if ! read_record "$record"; then
+      printf 'cao-crew: skipping a bad record: %q\n' "$record" >&2
+      continue
+    fi
+    source_gone "$source" || continue
+    name=${record##*/}
+    [ "${#names[@]}" -gt 0 ] || printf 'Installed profiles whose source file is gone:\n' >&2
+    # %q keeps control characters in a record away from the terminal.
+    printf '  %s (provider: %q)\n    was: %q\n' "$name" "$provider" "$source" >&2
+    names+=("$name")
+    sources+=("$source")
+    providers+=("$provider")
+  done
+  if [ "${#names[@]}" -eq 0 ]; then
+    printf 'cao-crew: nothing to clean\n' >&2
+    return
+  fi
+
+  { [ -t 0 ] && [ -t 2 ]; } || die "clean needs a terminal to confirm; nothing was deleted"
+  printf 'Delete them? [y/N] ' >&2
+  read -r answer || answer=
+  case $answer in
+    [Yy] | [Yy][Ee][Ss]) ;;
+    *)
+      printf 'cao-crew: nothing was deleted\n' >&2
+      return
+      ;;
+  esac
+
+  home=$(cao_home)
+  # CAO's settings can move the context copies. No command prints that one value
+  # alone, so only detect it and leave those files to the user.
+  dirs=$(cao config get agents.dirs 2>/dev/null) || dirs=
+  context=$(printf '%s\n' "$dirs" | sed -n 's/.*"cao_installed": *"\([^"]*\)".*/\1/p')
+  # The JSON escapes non-ASCII characters, so such a path can't be compared.
+  case $context in *\\*) context= ;; esac
+  if [ -z "$context" ]; then
+    printf "cao-crew: warning: could not read CAO's agents.dirs.cao_installed setting; if you changed it, delete these profiles' .md files there by hand\n" >&2
+  elif [ "$context" = "$home/agent-context" ] || [ "$context" -ef "$home/agent-context" ]; then
+    context=
+  fi
+
+  for ((i = 0; i < ${#names[@]}; i++)); do
+    name=${names[i]}
+    # The checkout may have come back while the prompt was waiting.
+    gone=0
+    source_gone "${sources[i]}" || gone=$?
+    if [ "$gone" -ne 0 ]; then
+      [ "$gone" -ne 1 ] || printf 'cao-crew: kept %s; its source file is back\n' "$name" >&2
+      continue
+    fi
+    installed_files "$name" "$home"
+    # Finding nothing more likely means other folders than at launch.
+    if ! any_exists "${files[@]}"; then
+      printf 'cao-crew: warning: no files found for %s; kept its record. Run this again with the CAO_HOME_DIR and CAO_AGENTS_DIR used at launch, or, if you already deleted the files by hand, delete %q\n' \
+        "$name" "$records/$name" >&2
+      status=1
+      continue
+    fi
+    if [ "${providers[i]}" = kiro_cli ] && ! any_exists "${files[2]}"; then
+      printf 'cao-crew: warning: %q not found; it may be in another CAO_AGENTS_DIR\n' "${files[2]}" >&2
+    fi
+    if remove_installed "$name" && rm -f -- "${records:?}/${name:?}"; then
+      printf 'cao-crew: removed %s\n' "$name" >&2
+      [ -z "$context" ] ||
+        printf 'cao-crew: warning: delete %s/%s.md by hand\n' "$context" "$name" >&2
+    else
+      printf "cao-crew: warning: could not remove all of %s; run 'cao-crew clean' again\n" "$name" >&2
+      status=1
+    fi
+  done
+  return "$status"
+}
+
 # Tell agents the installed names of this repo's profiles. Without this, a
 # supervisor delegating to "developer" would get CAO's built-in developer.
 # shellcheck disable=SC2016 # literal backticks
@@ -215,7 +412,8 @@ name_table() {
 
 # Stop if a rendered profile ($2-<stem>.md in $tmp_dir) has a provider CAO doesn't
 # know. `cao install` would only warn, then use kiro_cli. $1 is the repo's profile
-# folder and the remaining arguments are the stems.
+# folder and the remaining arguments are the stems. Adds each stem's provider, for
+# its record, to the caller's `providers`.
 check_providers() {
   local dir=$1 prefix=$2 stem value output status checked=$'\n'
   shift 2
@@ -228,17 +426,20 @@ check_providers() {
     # `cao install` may still accept this profile, because it fills in variables
     # before it parses the YAML. It would then only warn about a bad provider.
     if [ -z "$value" ]; then
+      providers+=(unknown)
       printf 'cao-crew: could not check the provider of %s\n' "$dir/$stem.md" >&2
       continue
     fi
     value=${value#=}
     case $value in
       '' | '(none)' | None) # None: the key is there without a value
+        providers+=(kiro_cli)
         printf 'cao-crew: %s has no provider; CAO will use kiro_cli\n' "$dir/$stem.md" >&2
         continue
         ;;
-      *\$*) continue ;; # CAO fills in $VAR and ${VAR} when it installs the profile
     esac
+    providers+=("$value")
+    case $value in *\$*) continue ;; esac # CAO fills in $VAR and ${VAR} on install
     case $checked in *$'\n'"$value"$'\n'*) continue ;; esac
     checked=$checked$value$'\n'
     # CAO checks --provider before it looks for the file. With a file that does
@@ -371,8 +572,8 @@ start_server() {
 
 cmd_launch() {
   local root dir prefix file stem status output agent='' fallback=true start_server=false
-  local stems args
-  stems=() args=()
+  local stems args providers i
+  stems=() args=() providers=()
 
   while [ "$#" -gt 0 ]; do
     case $1 in
@@ -458,7 +659,10 @@ cmd_launch() {
   fi
 
   # Progress goes to stderr so stdout holds only the output of `cao launch`.
-  for stem in "${stems[@]}"; do
+  for ((i = 0; i < ${#stems[@]}; i++)); do
+    stem=${stems[i]}
+    # Before installing, so that an install that fails halfway is still recorded.
+    record_profile "$prefix-$stem" "${providers[i]}" "$dir/$stem.md"
     cao install "$tmp_dir/$prefix-$stem.md" >&2 || die "cao install failed for $dir/$stem.md"
   done
   cleanup # exec skips the EXIT trap
@@ -472,6 +676,10 @@ case ${1-} in
   init)
     shift
     cmd_init "$@"
+    ;;
+  clean)
+    shift
+    cmd_clean "$@"
     ;;
   -h | --help) usage ;;
   *) cmd_launch "$@" ;;

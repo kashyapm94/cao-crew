@@ -4,11 +4,14 @@
 set -uo pipefail
 
 here=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
-work=$(mktemp -d "${TMPDIR:-/tmp}/cao-crew-tests.XXXXXX")
+work=$(mktemp -d "${TMPDIR:-/tmp}/cao-crew-tests.XXXXXX") || exit 1
 work=$(cd -- "$work" && pwd -P) # macOS: /var is a symlink
 trap 'rm -rf -- "$work"' EXIT
 
 unset GIT_DIR GIT_WORK_TREE CAO_API_HOST CAO_API_PORT XDG_STATE_HOME
+unset CAO_HOME_DIR CAO_AGENTS_DIR # they would point `clean` at real folders
+# For a pseudo-terminal. Found before HOME changes, in case python3 is a shim.
+python=$(python3 -c 'import sys; print(sys.executable)') || exit 1
 export GIT_CEILING_DIRECTORIES=$work
 # A developer's own settings would show up in messages.
 for name in $(env | sed -nE 's/^((AWS|KIRO|CLAUDE_CODE_USE)_[A-Z_]*)=.*/\1/p'); do unset "$name"; done
@@ -28,7 +31,26 @@ case $1 in
     fi
     [ ! -e "$STUB/server-down" ] || { echo "Error: Failed to connect to cao-server" >&2; exit 1; }
     echo "No active sessions" ;;
+  config)
+    [ "$2 $3" = "get agents.dirs" ] || exit 2
+    if [ -e "$STUB/agent-dirs" ]; then
+      cat "$STUB/agent-dirs"
+    else
+      printf '{"kiro_cli": "/k", "cao_installed": "%s/agent-context"}\n' \
+        "${CAO_HOME_DIR:-$HOME/.aws/cli-agent-orchestrator}"
+    fi ;;
   profile)
+    if [ "$2" = remove ]; then
+      [ "$#" -eq 4 ] && [ "$3" = --yes ] || exit 2
+      echo "remove chatter"
+      [ ! -e "$STUB/remove-fails" ] || exit 1
+      # $STUB/cao-home stands in for CAO expanding a "~" in CAO_HOME_DIR.
+      home=$(cat "$STUB/cao-home" 2>/dev/null || echo "${CAO_HOME_DIR:-$HOME/.aws/cli-agent-orchestrator}")
+      store=$home/agent-store
+      [ -f "$store/$4.md" ] || exit 1
+      rm -f -- "${store:?}/${4:?}.md"
+      exit
+    fi
     [ "$2" = show ] || exit 2
     case $3 in
       developer | reviewer) ;;
@@ -591,6 +613,400 @@ eq "$(cat "$here/docs/profiles.md")" "$(cat "$here/skills/cao-crew/references/pr
   "references/profiles.md differs from docs/profiles.md"
 # Agents find a skill by its frontmatter, and the name must match the folder.
 eq "--- name: cao-crew" "$(sed -n 1,2p "$here/skills/cao-crew/SKILL.md" | paste -sd ' ' -)" "frontmatter"
+
+# Run a command with a terminal as stdin and stderr, and stdout in file $1. At the
+# prompt, run $ON_PROMPT and type $2, where EOF means Ctrl-D.
+cat >"$work/pty.py" <<'PTY'
+import os, pty, select, signal, sys
+
+out, answer, cmd = sys.argv[1], sys.argv[2], sys.argv[3:]
+pid, fd = pty.fork()
+if pid == 0:
+    os.dup2(os.open(out, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 1)
+    os.execv(cmd[0], cmd)
+seen, answered = b"", False
+while True:
+    if not select.select([fd], [], [], 30)[0]:
+        os.kill(pid, signal.SIGKILL)
+        break
+    try:
+        data = os.read(fd, 1024)
+    except OSError:  # Linux reports the end this way
+        break
+    if not data:
+        break
+    seen += data
+    if not answered and b"[y/N]" in seen:
+        os.system(os.environ.get("ON_PROMPT", ":"))
+        os.write(fd, b"\x04" if answer == "EOF" else answer.encode() + b"\n")
+        answered = True
+status = os.waitpid(pid, 0)[1]
+sys.stdout.buffer.write(seen.replace(b"\r", b""))
+sys.exit(os.WEXITSTATUS(status) if os.WIFEXITED(status) else 99)
+PTY
+
+# `cao-crew clean` in a folder outside git, answering $1; sets $status, $out, $err.
+clean() {
+  (cd -- "$work/plain" &&
+    exec "$python" -I "$work/pty.py" "$work/out" "$1" "$BASH" "$here/cao-crew" clean) >"$work/err"
+  status=$?
+  out=$(cat "$work/out") err=$(cat "$work/err")
+}
+records() { printf '%s\n' "$XDG_STATE_HOME/cao-crew/profiles"; }
+cao_dir() { printf '%s\n' "${CAO_HOME_DIR:-$HOME/.aws/cli-agent-orchestrator}"; }
+# Every file that installing profile $1 can write.
+artifacts() {
+  printf '%s\n' "$(cao_dir)/agent-store/$1.md" "$(cao_dir)/agent-context/$1.md" \
+    "${CAO_AGENTS_DIR:-$HOME/.kiro/agents}/$1.json" \
+    "$HOME/.copilot/agents/$1.agent.md" "$HOME/.aws/opencode/agents/$1.md"
+}
+make_artifacts() {
+  local file
+  while IFS= read -r file; do
+    mkdir -p -- "${file%/*}"
+    echo x >"$file"
+  done < <(artifacts "$1")
+}
+# Expect $2 (all or none) of profile $1's files and record to exist.
+expect_files() {
+  local file found=0 total=0
+  while IFS= read -r file; do
+    total=$((total + 1))
+    [ ! -e "$file" ] || found=$((found + 1))
+  done < <(artifacts "$1" && { [ "${3-}" = unrecorded ] || printf '%s\n' "$(records)/$1"; })
+  [ "$2" = all ] || total=0
+  eq "$total" "$found" "files of $1"
+}
+# Start a `clean` test with its own records and a launched, then deleted,
+# checkout; sets $gone to its profile's name.
+deleted_checkout() {
+  t "$1"
+  export XDG_STATE_HOME="$work/state/$1"
+  simple_profile | repo "clean/$1"
+  crew "$work/clean/$1"
+  gone=$(installed_name)
+  make_artifacts "$gone"
+  rm -rf -- "${work:?}/clean/${1:?}"
+}
+
+t "record written at launch"
+export XDG_STATE_HOME="$work/state/record dir"
+provider_profile "record/My Repo" developer "provider: codex"
+provider_profile "record/My Repo" reviewer "description: d"
+provider_profile "record/My Repo" supervisor 'provider: ${P}'
+crew "$work/record/My Repo"
+prefix=My-Repo-$(crc "$work/record/My Repo")
+for pair in developer:codex reviewer:kiro_cli 'supervisor:${P}'; do
+  eq "${pair#*:}
+$work/record/My Repo/.cao/agents/${pair%%:*}.md" "$(cat "$(records)/$prefix-${pair%%:*}")" "record"
+done
+eq "$prefix-developer $prefix-reviewer $prefix-supervisor " \
+  "$(cd "$(records)" && shopt -s dotglob && printf '%s ' *)" "record files"
+touch "$STUB/show-fails"
+crew "$work/record/My Repo"
+eq unknown "$(head -n 1 "$(records)/$prefix-developer")" "unreadable provider"
+
+t "a failed install is still recorded"
+export XDG_STATE_HOME="$work/state/failed"
+touch "$STUB/install-fails"
+crew "$work/one/app"
+if [ -f "$(records)/app-$(crc "$work/one/app")-developer" ]; then ok; else fail "no record"; fi
+
+t "unwritable record location"
+: >"$work/state/a-file"
+XDG_STATE_HOME=$work/state/a-file crew "$work/one/app"
+eq 0 "$status" "exit status"
+eq "launch output" "$out" "stdout"
+has "$err" "could not record app-$(crc "$work/one/app")-developer"
+
+t "a failed cleanup of the record's temp file only warns"
+export XDG_STATE_HOME="$work/state/stuck-tmp"
+mkdir -p "$work/badfs"
+printf '#!/bin/sh\nexit 1\n' >"$work/badfs/mv"
+printf '#!/bin/sh\ncase $* in */.tmp.*) exit 1 ;; esac\nexec %s "$@"\n' "$(command -v rm)" \
+  >"$work/badfs/rm"
+chmod +x "$work/badfs/mv" "$work/badfs/rm"
+PATH=$work/badfs:$PATH crew "$work/one/app"
+eq 0 "$status" "exit status"
+eq "launch output" "$out" "stdout"
+has "$err" "could not record"
+
+t "a directory in place of a record"
+export XDG_STATE_HOME="$work/state/dir-record"
+mkdir -p "$(records)/app-$(crc "$work/one/app")-developer"
+crew "$work/one/app"
+eq 0 "$status" "exit status"
+has "$err" "could not record"
+
+t "clean removes what is gone and nothing else"
+export XDG_STATE_HOME="$work/state/main"
+for stem in deleted renamed kept; do
+  simple_profile | repo "clean/My Repo" "$stem"
+done
+crew "$work/clean/My Repo" --agents kept
+simple_profile | repo "clean/gone"$'\e'"dir"
+crew "$work/clean/gone"$'\e'"dir"
+gone=$(installed_name)
+prefix=My-Repo-$(crc "$work/clean/My Repo")
+for name in "$prefix-deleted" "$prefix-renamed" "$prefix-kept" "$gone"; do
+  make_artifacts "$name"
+done
+for name in "$prefix-deletedx" "$prefix-delete"; do make_artifacts "$name"; done
+rm -f -- "${work:?}/clean/My Repo/.cao/agents/deleted.md"
+mv "$work/clean/My Repo/.cao/agents/renamed.md" "$work/clean/My Repo/.cao/agents/new.md"
+rm -rf -- "${work:?}/clean/gone"$'\e'"dir"
+: >"$(records)/.tmp.leftover"
+rm -f -- "${STUB:?}/calls"
+touch "$STUB/server-down"
+
+# Nothing is deleted without a yes.
+for answer in n "" EOF maybe; do
+  clean "$answer"
+  eq 0 "$status" "exit status for '$answer'"
+  has "$err" "nothing was deleted"
+done
+crew "$work/plain" clean </dev/null
+eq 1 "$status" "exit status without a terminal"
+has "$err" "needs a terminal"
+eq "" "$out" "stdout without a terminal"
+for name in "$prefix-deleted" "$prefix-renamed" "$prefix-kept" "$gone"; do
+  expect_files "$name" all
+done
+eq "" "$(calls)" "calls before confirming"
+
+clean y
+eq 0 "$status" "exit status"
+eq "" "$out" "stdout"
+has "$err" "$prefix-deleted (provider: kiro_cli)"
+has "$err" "was: $(printf '%q' "$work/clean/My Repo/.cao/agents/renamed.md")"
+has "$err" "remove chatter"
+case $err in *$'\e'*) fail "printed a control character" ;; *) ok ;; esac
+case $err in *"$prefix-kept"* | *warning* | *"bad record"*) fail "unexpected output: $err" ;; *) ok ;; esac
+for name in "$prefix-deleted" "$prefix-renamed" "$gone"; do expect_files "$name" none; done
+expect_files "$prefix-kept" all
+for name in "$prefix-deletedx" "$prefix-delete"; do expect_files "$name" all unrecorded; done
+eq "config profile profile profile " "$(calls)" "calls"
+clean y
+eq 0 "$status" "exit status with nothing to clean"
+has "$err" "nothing to clean"
+
+t "clean with no records"
+XDG_STATE_HOME=$work/state/none crew "$work/plain" clean </dev/null
+eq 0 "$status" "exit status"
+has "$err" "nothing to clean"
+eq "" "$out" "stdout"
+
+t "clean rejects arguments"
+crew "$work/plain" clean --yes
+eq 1 "$status" "exit status"
+has "$err" "clean takes no arguments"
+
+t "clean without cao"
+(cd "$work/plain" && PATH=$work/nocao "$BASH" "$here/cao-crew" clean) >"$work/out" 2>"$work/err"
+eq 1 "$?" "exit status"
+has "$(cat "$work/err")" "cao not found on PATH"
+
+t "bad records delete nothing"
+export XDG_STATE_HOME="$work/state/bad"
+simple_profile | repo clean/live
+crew "$work/clean/live"
+live=$(installed_name)
+make_artifacts "$live"
+missing=$work/clean/missing/.cao/agents/developer.md
+# A damaged source must not make a live profile look deleted.
+printf 'codex\n%s' "$missing" >"$(records)/$live"
+printf 'codex\n%s' "$missing" >"$(records)/a..b"
+printf 'codex\n%s' "$missing" >"$(records)/other-1-developer"
+printf 'codex\nclean/.cao/agents/developer.md' >"$(records)/relative"
+printf 'codex\n%s' "$work/clean/missing/developer.md" >"$(records)/elsewhere"
+printf 'no second line' >"$(records)/short"
+mkdir "$(records)/folder"
+clean y
+eq 0 "$status" "exit status"
+for name in "$live" a..b other-1-developer relative elsewhere short folder; do
+  has "$err" "bad record: $(printf '%q' "$(records)/$name")"
+done
+has "$err" "nothing to clean"
+expect_files "$live" all
+
+deleted_checkout "a failed removal can be retried"
+first=$gone
+simple_profile | repo clean/second
+crew "$work/clean/second"
+second=$(installed_name)
+make_artifacts "$second"
+rm -rf -- "${work:?}/clean/second"
+touch "$STUB/remove-fails"
+clean y
+eq 1 "$status" "exit status"
+has "$err" "could not remove all of $first"
+has "$err" "could not remove all of $second"
+for name in "$first" "$second"; do
+  if [ -f "$(records)/$name" ]; then ok; else fail "record of $name lost"; fi
+  if [ -f "$(cao_dir)/agent-context/$name.md" ]; then ok; else fail "context copy of $name lost"; fi
+done
+rm -f -- "${STUB:?}/remove-fails"
+clean yes
+eq 0 "$status" "retry exit status"
+expect_files "$first" none
+expect_files "$second" none
+
+deleted_checkout "a file that can't be deleted keeps the record"
+rm -f -- "${HOME:?}/.kiro/agents/${gone:?}.json"
+mkdir "$HOME/.kiro/agents/$gone.json"
+clean y
+eq 1 "$status" "exit status"
+if [ -f "$(records)/$gone" ]; then ok; else fail "record lost"; fi
+if [ -f "$(cao_dir)/agent-context/$gone.md" ]; then ok; else fail "context copy lost"; fi
+rmdir "$HOME/.kiro/agents/$gone.json"
+# The store copy is gone by now, so CAO would fail if asked to remove it again.
+rm -f -- "${STUB:?}/calls"
+clean y
+eq 0 "$status" "retry exit status"
+eq "config " "$(calls)" "calls"
+expect_files "$gone" none
+
+deleted_checkout "a checkout that comes back during the prompt is kept"
+ON_PROMPT="mkdir -p '$work/clean/$current/.cao/agents' && touch '$work/clean/$current/.cao/agents/developer.md'" \
+  clean y
+eq 0 "$status" "exit status"
+has "$err" "its source file is back"
+expect_files "$gone" all
+
+deleted_checkout "a moved context folder is reported"
+printf '{"cao_installed": "/somewhere else"}\n' >"$STUB/agent-dirs"
+clean y
+eq 0 "$status" "exit status"
+has "$err" "delete /somewhere else/$gone.md by hand"
+expect_files "$gone" none
+
+deleted_checkout "a context path with escapes counts as unreadable"
+printf '%s\n' '{"cao_installed": "/home/jos\u00e9/agent-context"}' >"$STUB/agent-dirs"
+clean y
+eq 0 "$status" "exit status"
+has "$err" "could not read CAO's agents.dirs.cao_installed"
+case $err in *"delete /home"*) fail "false warning: $err" ;; *) ok ;; esac
+
+deleted_checkout "another spelling of the context folder is the same folder"
+printf '{"cao_installed": "%s/./agent-context"}\n' "$(cao_dir)" >"$STUB/agent-dirs"
+clean y
+eq 0 "$status" "exit status"
+case $err in *warning*) fail "unexpected warning: $err" ;; *) ok ;; esac
+
+deleted_checkout "a dangling symlink as source keeps the profile"
+mkdir -p "$work/clean/$current/.cao/agents"
+ln -s "$work/nowhere" "$work/clean/$current/.cao/agents/developer.md"
+clean y
+eq 0 "$status" "exit status"
+has "$err" "nothing to clean"
+expect_files "$gone" all
+
+deleted_checkout "no prompt unless stderr is a terminal"
+(cd -- "$work/plain" &&
+  exec "$python" -I "$work/pty.py" "$work/out" y "$BASH" -c 'exec "$0" "$1" clean 2>"$2"' \
+    "$BASH" "$here/cao-crew" "$work/stderr") >"$work/err"
+eq 1 "$?" "exit status"
+has "$(cat "$work/stderr")" "needs a terminal"
+expect_files "$gone" all
+
+# The store and context copies only, as for most providers, plus Kiro's file.
+deleted_checkout "no files found keeps the record"
+rm -f -- "${HOME:?}/.copilot/agents/${gone:?}.agent.md" "${HOME:?}/.aws/opencode/agents/${gone:?}.md"
+CAO_HOME_DIR=$work/other-home CAO_AGENTS_DIR=$work/other-agents clean y
+eq 1 "$status" "exit status"
+has "$err" "no files found for $gone"
+has "$err" "CAO_HOME_DIR and CAO_AGENTS_DIR used at launch"
+has "$err" "delete $(printf '%q' "$(records)/$gone")"
+case $err in *"removed $gone"*) fail "claimed removal" ;; *) ok ;; esac
+if [ -f "$(records)/$gone" ]; then ok; else fail "record lost"; fi
+clean y
+eq 0 "$status" "retry exit status"
+expect_files "$gone" none
+
+deleted_checkout "a Kiro file in another CAO_AGENTS_DIR is reported"
+CAO_AGENTS_DIR=$work/other-agents clean y
+eq 0 "$status" "exit status"
+has "$err" "$gone.json not found; it may be in another CAO_AGENTS_DIR"
+has "$err" "removed $gone"
+
+t "a deleted checkout behind a parent symlink is cleaned"
+export XDG_STATE_HOME="$work/state/linked"
+simple_profile | repo linked/parent/app
+crew "$work/linked/parent/app"
+linked=$(installed_name)
+make_artifacts "$linked"
+mv "$work/linked/parent" "$work/linked/moved"
+ln -s "$work/linked/moved" "$work/linked/parent"
+rm -rf -- "${work:?}/linked/moved/app"
+clean y
+eq 0 "$status" "exit status"
+expect_files "$linked" none
+
+# Root can search and read anything.
+if [ "$(id -u)" -ne 0 ]; then
+  t "a source that can't be checked keeps the profile"
+  export XDG_STATE_HOME="$work/state/locked"
+  simple_profile | repo locked/parent/app
+  crew "$work/locked/parent/app"
+  locked=$(installed_name)
+  make_artifacts "$locked"
+  chmod 000 "$work/locked/parent"
+  clean y
+  chmod 755 "$work/locked/parent"
+  eq 0 "$status" "exit status"
+  has "$err" "cannot check"
+  has "$err" "nothing to clean"
+  expect_files "$locked" all
+
+  t "a parent symlink that can't be followed keeps the profile"
+  export XDG_STATE_HOME="$work/state/locked-link"
+  simple_profile | repo locked-link/parent/app
+  crew "$work/locked-link/parent/app"
+  locked=$(installed_name)
+  make_artifacts "$locked"
+  mkdir "$work/locked-link/vault"
+  mv "$work/locked-link/parent" "$work/locked-link/vault/parent"
+  ln -s "$work/locked-link/vault/parent" "$work/locked-link/parent"
+  chmod 000 "$work/locked-link/vault"
+  clean y
+  chmod 755 "$work/locked-link/vault"
+  eq 0 "$status" "exit status"
+  has "$err" "cannot check"
+  has "$err" "nothing to clean"
+  expect_files "$locked" all
+
+  # No apostrophe in this name: ON_PROMPT quotes it.
+  deleted_checkout "a source locked during the prompt is kept"
+  ON_PROMPT="mkdir -p '$work/clean/$current' && chmod 000 '$work/clean/$current'" clean y
+  chmod 755 "$work/clean/$current"
+  eq 0 "$status" "exit status"
+  has "$err" "cannot check"
+  expect_files "$gone" all
+
+  t "unreadable records"
+  export XDG_STATE_HOME="$work/state/unreadable"
+  mkdir -p "$(records)"
+  chmod 000 "$(records)"
+  crew "$work/plain" clean </dev/null
+  chmod 755 "$(records)"
+  eq 1 "$status" "exit status"
+  has "$err" "cannot read"
+fi
+
+export CAO_HOME_DIR="$work/cao home" CAO_AGENTS_DIR="$work/kiro agents"
+deleted_checkout "CAO_HOME_DIR and CAO_AGENTS_DIR"
+clean y
+eq 0 "$status" "exit status"
+case $err in *warning*) fail "unexpected warning: $err" ;; *) ok ;; esac
+expect_files "$gone" none
+unset CAO_AGENTS_DIR
+export CAO_HOME_DIR="$HOME/tilde-cao"
+deleted_checkout "CAO_HOME_DIR with a tilde and spaces around it"
+echo "$HOME/tilde-cao" >"$STUB/cao-home"
+CAO_HOME_DIR='  ~/tilde-cao ' clean y
+eq 0 "$status" "exit status"
+expect_files "$gone" none
+unset CAO_HOME_DIR XDG_STATE_HOME
 
 t "install.sh"
 out=$("$BASH" "$here/install.sh")
