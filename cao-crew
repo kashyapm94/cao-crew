@@ -400,7 +400,9 @@ cmd_launch() {
 
   for file in "$dir"/*.md; do
     [ -e "$file" ] || [ -L "$file" ] || continue # unmatched glob
-    [ -f "$file" ] && [ -r "$file" ] || die "$file is not a readable file"
+    if [ ! -f "$file" ] || [ ! -r "$file" ]; then
+      die "$file is not a readable file"
+    fi
     stem=${file##*/}
     stem=${stem%.md}
     case $stem in
