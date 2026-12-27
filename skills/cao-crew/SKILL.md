@@ -160,7 +160,9 @@ When the session finishes, check the result yourself, for example with
   or the work may be done twice.
 - **Running sessions keep their old profile.** Edits apply from the next launch.
 - **Old copies stay installed** after a profile is renamed or deleted, or the
-  checkout is moved. Find them with `cao profile list`, and ask before running
-  `cao profile remove <name>`.
+  checkout is moved. `cao-crew clean` removes them. It needs a terminal to
+  confirm on, so ask the user to run it. It misses profiles installed before
+  `cao-crew` recorded them: find those with `cao profile list`, and ask before
+  running `cao profile remove <name>`.
 
 Written against CAO 2.6.0. If a command behaves differently, trust its `--help`.
