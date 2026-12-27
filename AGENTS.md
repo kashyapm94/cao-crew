@@ -13,6 +13,10 @@ checkout, then launches one. See [README.md](README.md) for usage and how it wor
   own copies, so change both; a test checks that they match
 - `docs/profiles.md`: reference for CAO profile parameters and tools; recheck it
   against CAO when the supported version changes
+- `skills/cao-crew/`: a skill that teaches coding agents to use `cao-crew`. Update
+  `SKILL.md` when the script's behavior or the supported CAO version changes.
+  `references/profiles.md` is a copy of `docs/profiles.md`, so that the folder
+  works on its own; change both. A test checks that they match
 - `tests/run.sh`: tests, using a stubbed `cao`
 - `.github/workflows/ci.yml`: shellcheck, and the tests on Linux and macOS
 

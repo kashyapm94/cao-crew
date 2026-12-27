@@ -181,6 +181,22 @@ them to the end of each installed copy and says that they take priority. CAO
 does not enforce this; it relies on the agent following the list. If a repo has
 no profile called `developer`, that name means CAO's built-in one.
 
+## Agent skill
+
+[skills/cao-crew](skills/cao-crew/SKILL.md) teaches a coding agent to write
+profiles for your project and to run and manage sessions. It tells the agent to
+read the profiles and ask you before a launch, but nothing enforces that.
+
+To install or update it for Claude Code, run this from a clone of this repo:
+
+```bash
+mkdir -p ~/.claude/skills/cao-crew
+cp -R skills/cao-crew/. ~/.claude/skills/cao-crew/
+```
+
+For other agents, copy the folder to wherever they load skills from. You still
+need `cao-crew` and CAO; see [Setup](#setup).
+
 ## What a session looks like
 
 With the starter profiles:
