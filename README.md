@@ -164,7 +164,8 @@ your-repo/
   `cao-crew` stops before installing anything and shows the valid values (`$VAR`
   values are not checked). If it is missing, CAO uses `kiro_cli` and `cao-crew`
   prints a note.
-- `role` or `allowedTools` controls tool access.
+- `role` or `allowedTools` controls tool access. See the
+  [list of tools](docs/profiles.md#tools-allowedtools).
 - `name` is replaced on every run, so its value doesn't matter.
 
 Set the provider in the profile rather than passing `--provider`. The argument
