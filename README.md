@@ -185,8 +185,10 @@ no profile called `developer`, that name means CAO's built-in one.
 ## Agent skill
 
 [skills/cao-crew](skills/cao-crew/SKILL.md) teaches a coding agent to write
-profiles for your project and to run and manage sessions. It tells the agent to
-read the profiles and ask you before a launch, but nothing enforces that.
+profiles for your project and to run and manage sessions. Ask it to "set up a cao
+crew for this repo", and it asks what you need before it writes them. It also
+tells the agent to read the profiles and ask you before a launch, but nothing
+enforces that.
 
 To install or update it for Claude Code, run this from a clone of this repo:
 

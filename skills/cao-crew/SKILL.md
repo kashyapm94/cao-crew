@@ -47,9 +47,43 @@ server keeps running afterwards and doesn't get project variables such as
 
 ## Write profiles
 
+### Interview the user first
+
+Profiles decide what agents may do on the user's machine, so settle the open
+choices before you write any. How much to ask depends on the request:
+
+- **Vague**, such as "set up a crew for this repo": interview the user.
+- **Specific**, such as "add a tester that writes unit tests": ask only about gaps
+  that would change the result. If there are none, go ahead.
+- **The user wants no questions, or can't answer:** use your recommended answers
+  and list them as assumptions.
+
+Read the repo first: README, CI config, `AGENTS.md` or `CLAUDE.md`, any existing
+profiles, and which agent CLIs are installed. Don't ask what it already answers.
+Then ask about whatever is still open, in one round if you can, using your
+question tool if you have one. Recommend an answer to each question, with a short
+reason, so that the user can accept them all at once:
+
+1. **Work:** what should the crew do: features, reviews, docs, something else?
+2. **Crew:** is one agent enough, or are separate roles worth the extra time and
+   tokens?
+3. **Access:** which agents may edit files, run commands or use the web? CAO runs
+   Claude Code without permission prompts by default, so this is the main limit.
+4. **Provider and model:** which CLI runs each agent, and does any need a cheaper
+   or stronger model?
+5. **Limits:** what must they never do, such as commit, push or add dependencies?
+   Say that these are instructions, which nothing enforces.
+
+Ask a follow-up only if an answer opens a new choice. Then show the planned crew as
+a table of each profile's job, provider and access, and write the files once the
+user agrees. Answering the questions is not approval to launch.
+
+### Create the files
+
 For a new crew, run `cao-crew init`. It creates `supervisor`, `developer` and
 `reviewer`, and stops if the repo already has profiles. Then adapt them to the
 project. If profiles exist, edit or add to them, and ask before replacing one.
+Remove starter profiles you just created that the agreed crew doesn't need.
 
 - **Keep the crew small.** Each agent costs time and tokens. One `developer` is
   often enough; add a role only when it has a distinct job.
