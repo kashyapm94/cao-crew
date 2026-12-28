@@ -165,4 +165,4 @@ When the session finishes, check the result yourself, for example with
   `cao-crew` recorded them: find those with `cao profile list`, and ask before
   running `cao profile remove <name>`.
 
-Written against CAO 2.6.0. If a command behaves differently, trust its `--help`.
+Written against CAO 2.7.0. If a command behaves differently, trust its `--help`.

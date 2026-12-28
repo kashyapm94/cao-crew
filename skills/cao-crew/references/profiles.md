@@ -1,7 +1,7 @@
 # Profile reference
 
 What you can put in a `.cao/agents/*.md` file. These settings belong to CAO,
-not to `cao-crew`, and were checked against CAO 2.6.0. For newer versions, see CAO's
+not to `cao-crew`, and were checked against CAO 2.7.0. For newer versions, see CAO's
 [profile](https://github.com/awslabs/cli-agent-orchestrator/blob/main/docs/agent-profile.md)
 and [tool restriction](https://github.com/awslabs/cli-agent-orchestrator/blob/main/docs/tool-restrictions.md)
 docs.
@@ -76,7 +76,7 @@ It depends on the provider:
 | Enforcement | Providers |
 |---|---|
 | Enforced | `claude_code`, `kiro_cli`, `copilot_cli`, `opencode_cli`, `grok_cli` |
-| The agent is only asked to comply | `codex`, `kimi_cli`, `qwen_cli`, `antigravity_cli`, `omp`, `mcode` |
+| The agent is only asked to comply | `codex`, `kimi_cli`, `qwen_cli`, `antigravity_cli`, `omp`, `mcode`, `vibe` |
 | Set in a separate Hermes profile | `hermes` |
 | Ignored | `cursor_cli` |
 
@@ -110,7 +110,7 @@ Most profiles need only the first table.
 |---|---|---|
 | `name` | text | Profile name. `cao-crew` replaces it on every run, but `cao profile validate` requires it |
 | `description` | text | Short summary, shown in `cao profile list` |
-| `provider` | text | Agent CLI to run: `claude_code`, `codex`, `kiro_cli`, `copilot_cli`, `opencode_cli`, `cursor_cli`, `antigravity_cli`, `grok_cli`, `kimi_cli`, `qwen_cli`, `hermes`, `omp` or `mcode`. Missing or misspelled values mean `kiro_cli`, but `cao-crew` stops on a misspelled one |
+| `provider` | text | Agent CLI to run: `claude_code`, `codex`, `kiro_cli`, `copilot_cli`, `opencode_cli`, `cursor_cli`, `antigravity_cli`, `grok_cli`, `kimi_cli`, `qwen_cli`, `hermes`, `omp`, `mcode` or `vibe`. Missing or misspelled values mean `kiro_cli`, but `cao-crew` stops on a misspelled one |
 | `model` | text | Model to use, as the provider's CLI names it. Defaults to the CLI's own choice. Not every provider uses it |
 | `role` | text | Preset set of tools. See [Roles](#roles) |
 | `allowedTools` | list | Exact set of tools. Overrides `role`. See [Tools](#tools-allowedtools) |

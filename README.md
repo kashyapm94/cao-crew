@@ -49,7 +49,7 @@ the options, or see the [CAO docs](https://github.com/awslabs/cli-agent-orchestr
 
 You need macOS or Linux, bash 3.2 or later, git, CAO with its own
 [prerequisites](https://github.com/awslabs/cli-agent-orchestrator#prerequisites),
-and at least one agent CLI that CAO supports. Written against CAO 2.6.0.
+and at least one agent CLI that CAO supports. Written against CAO 2.7.0.
 
 `cao-crew` is a single script. Download it to `~/.local/bin`:
 
