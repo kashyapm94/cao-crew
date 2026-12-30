@@ -58,9 +58,11 @@ jobs:
               https://pypi.org/pypi/cli-agent-orchestrator/json
             version=$(python3 .github/scripts/find-release.py README.md <"$RUNNER_TEMP/pypi.json")
           fi
-          # One issue per version, even if it has been closed.
+          # One issue per version, even if it has been closed. `gh issue list --app`
+          # doesn't find issues opened with the workflow's token.
           if [ "$report" = true ] && [ -n "$version" ]; then
-            titles=$(gh issue list --app github-actions --state all --limit 500 --json title -q '.[].title')
+            titles=$(gh api --paginate -X GET "repos/$GH_REPO/issues" \
+              -f creator='github-actions[bot]' -f state=all -q '.[].title')
             if grep -qxF "Support CAO $version" <<<"$titles"; then
               echo "There is already an issue for CAO $version."
               report=false
@@ -151,8 +153,9 @@ jobs:
           - [ ] the version in \`README.md\`, \`docs/profiles.md\` and the skill
           BODY
           # Rerunning failed jobs also reruns this one, so the issue may be there.
-          issue=$(TITLE="Support CAO $VERSION" gh issue list --app github-actions --state all --limit 500 \
-            --json number,title -q 'map(select(.title == env.TITLE))[0].number // ""')
+          issue=$(TITLE="Support CAO $VERSION" gh api --paginate -X GET "repos/$GH_REPO/issues" \
+            -f creator='github-actions[bot]' -f state=all \
+            -q '.[] | select(.title == env.TITLE) | .number' | head -n 1)
           if [ -n "$issue" ]; then
             gh issue comment "$issue" --body-file "$RUNNER_TEMP/body.md"
           else
