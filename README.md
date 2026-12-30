@@ -262,10 +262,16 @@ the provider, such as `~/.kiro/agents/<name>.json`.
 
 ```bash
 tests/run.sh                                  # uses a stubbed cao
-shellcheck cao-crew install.sh tests/run.sh
+shellcheck cao-crew install.sh tests/*.sh
 ```
 
-The tests need `python3`.
+The tests need `python3`. `tests/real-cao.sh` checks installs and `clean` against
+the CAO you have installed, in a temporary home folder and without launching an
+agent.
+
+When a new CAO release has been on PyPI for 5 days, a
+[workflow](.github/workflows/cao-release.yml) tests it and opens an issue with the
+results. To test a version sooner, start the workflow by hand.
 
 ## License
 

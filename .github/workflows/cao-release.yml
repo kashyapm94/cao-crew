@@ -1,0 +1,160 @@
+name: CAO release
+
+# Tests a new CAO release once it has been on PyPI for 5 days, then opens an issue
+# with the results. The supported version is the one the README names.
+on:
+  schedule:
+    - cron: "17 7 * * *"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: CAO version to test now, such as 2.8.0. Empty runs the daily check.
+        required: false
+  # Tries out changes to this workflow with the supported version. Opens no issue.
+  pull_request:
+    paths:
+      - .github/workflows/cao-release.yml
+      - .github/scripts/find-release.py
+      - tests/real-cao.sh
+      - tests/pty.py
+
+permissions: {}
+
+concurrency:
+  group: cao-release-${{ github.ref }}
+
+jobs:
+  find:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: read
+    outputs:
+      supported: ${{ steps.find.outputs.supported }}
+      version: ${{ steps.find.outputs.version }}
+      report: ${{ steps.find.outputs.report }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          REQUESTED: ${{ inputs.version }}
+        run: |
+          supported=$(sed -nE 's/.*Written against CAO ([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' README.md)
+          report=true
+          if [ "$EVENT" = pull_request ]; then
+            version=$supported
+            report=false
+          elif [ -n "$REQUESTED" ]; then
+            [[ $REQUESTED =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::not a version"; exit 1; }
+            version=$REQUESTED
+          else
+            curl -fsS --retry 3 --max-time 60 -o "$RUNNER_TEMP/pypi.json" \
+              https://pypi.org/pypi/cli-agent-orchestrator/json
+            version=$(python3 .github/scripts/find-release.py README.md <"$RUNNER_TEMP/pypi.json")
+          fi
+          # One issue per version, even if it has been closed.
+          if [ "$report" = true ] && [ -n "$version" ]; then
+            titles=$(gh issue list --app github-actions --state all --limit 500 --json title -q '.[].title')
+            if grep -qxF "Support CAO $version" <<<"$titles"; then
+              echo "There is already an issue for CAO $version."
+              report=false
+              [ -n "$REQUESTED" ] || version=
+            fi
+          fi
+          echo "Supported: $supported. To test: ${version:-nothing}."
+          printf '%s\n' "supported=$supported" "version=$version" "report=$report" >>"$GITHUB_OUTPUT"
+
+  test:
+    needs: find
+    if: needs.find.outputs.version != ''
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    # This job runs CAO's code, so it gets no write access.
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install CAO
+        env:
+          VERSION: ${{ needs.find.outputs.version }}
+        run: |
+          python3 -m venv "$RUNNER_TEMP/cao"
+          "$RUNNER_TEMP/cao/bin/pip" install --quiet "cli-agent-orchestrator==$VERSION"
+      # The other checks still run if one fails, so that the issue shows them all.
+      # /bin/bash is bash 3.2 on macOS, the oldest version supported.
+      - name: Real installs and clean
+        if: ${{ !cancelled() }}
+        run: /bin/bash tests/real-cao.sh "$RUNNER_TEMP/cao/bin/cao"
+      - name: Tests with a stubbed CAO
+        if: ${{ !cancelled() }}
+        run: /bin/bash tests/run.sh
+      - name: shellcheck
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: shellcheck cao-crew install.sh tests/*.sh
+
+  report:
+    needs: [find, test]
+    if: ${{ !cancelled() && needs.find.outputs.version != '' && needs.find.outputs.report == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      issues: write
+    steps:
+      - name: Open an issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          OWNER: ${{ github.repository_owner }}
+          SUPPORTED: ${{ needs.find.outputs.supported }}
+          VERSION: ${{ needs.find.outputs.version }}
+          RESULT: ${{ needs.test.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          cao=https://github.com/awslabs/cli-agent-orchestrator
+          # shellcheck disable=SC2016 # $job belongs to jq
+          rows=$(gh api "repos/$GH_REPO/actions/runs/$GITHUB_RUN_ID/jobs" -q '
+            .jobs[] | select(.name | startswith("test")) | .name as $job
+            | if (.steps | length) == 0 then "| \($job) | all | ❌ did not start: \(.conclusion) |" else .steps[]
+              | select(.name | IN("Install CAO", "Real installs and clean", "Tests with a stubbed CAO", "shellcheck"))
+              | select(.conclusion != "skipped")
+              | "| \($job) | \(.name) | \(if .conclusion == "success" then "✅ passed" else "❌ \(.conclusion)" end) |"
+              end')
+          if [ "$RESULT" = success ]; then summary="All checks passed."; else summary="**Some checks failed.**"; fi
+          cat >"$RUNNER_TEMP/body.md" <<BODY
+          @$OWNER CAO $VERSION is out. \`cao-crew\` supports $SUPPORTED. $summary
+
+          | Job | Check | Result |
+          |---|---|---|
+          $rows
+
+          [Logs]($RUN_URL) · [Release notes]($cao/releases/tag/v$VERSION) · [Changes since $SUPPORTED]($cao/compare/v$SUPPORTED...v$VERSION)
+
+          Passing checks don't show everything. Before raising the supported version, look for changes to:
+
+          - [ ] the commands \`cao-crew\` runs: \`install\`, \`launch\`, \`session list\`, \`profile show\`, \`profile remove\` and \`config get\`
+          - [ ] how CAO reads profiles, such as \`\${VAR}\` placeholders, names and a missing provider
+          - [ ] profile parameters, tools, roles and providers, for \`docs/profiles.md\` and its copy in the skill
+          - [ ] which files \`cao install\` writes, for \`cao-crew clean\`
+          - [ ] the version in \`README.md\`, \`docs/profiles.md\` and the skill
+          BODY
+          # Rerunning failed jobs also reruns this one, so the issue may be there.
+          issue=$(TITLE="Support CAO $VERSION" gh issue list --app github-actions --state all --limit 500 \
+            --json number,title -q 'map(select(.title == env.TITLE))[0].number // ""')
+          if [ -n "$issue" ]; then
+            gh issue comment "$issue" --body-file "$RUNNER_TEMP/body.md"
+          else
+            gh issue create --title "Support CAO $VERSION" --assignee "$OWNER" --body-file "$RUNNER_TEMP/body.md"
+          fi

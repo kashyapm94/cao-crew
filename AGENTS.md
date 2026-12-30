@@ -18,7 +18,12 @@ checkout, then launches one. See [README.md](README.md) for usage and how it wor
   `references/profiles.md` is a copy of `docs/profiles.md`, so that the folder
   works on its own; change both. A test checks that they match
 - `tests/run.sh`: tests, using a stubbed `cao`
+- `tests/real-cao.sh`: checks against a real `cao`, in a temporary home folder. It
+  never launches an agent
 - `.github/workflows/ci.yml`: shellcheck, and the tests on Linux and macOS
+- `.github/workflows/cao-release.yml`: daily, tests a CAO release that has been on
+  PyPI for 5 days and opens an issue with the results. It takes the supported
+  version from "Written against CAO" in the README
 
 ## Checks
 
@@ -26,10 +31,11 @@ Run both before committing:
 
 ```bash
 tests/run.sh
-shellcheck cao-crew install.sh tests/run.sh
+shellcheck cao-crew install.sh tests/*.sh
 ```
 
-Add or update a test for every behavior change.
+Add or update a test for every behavior change. If you change how `cao-crew` uses
+CAO, or the supported version, also run `tests/real-cao.sh` with that version.
 
 ## Rules
 

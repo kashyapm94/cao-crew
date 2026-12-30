@@ -614,41 +614,10 @@ eq "$(cat "$here/docs/profiles.md")" "$(cat "$here/skills/cao-crew/references/pr
 # Agents find a skill by its frontmatter, and the name must match the folder.
 eq "--- name: cao-crew" "$(sed -n 1,2p "$here/skills/cao-crew/SKILL.md" | paste -sd ' ' -)" "frontmatter"
 
-# Run a command with a terminal as stdin and stderr, and stdout in file $1. At the
-# prompt, run $ON_PROMPT and type $2, where EOF means Ctrl-D.
-cat >"$work/pty.py" <<'PTY'
-import os, pty, select, signal, sys
-
-out, answer, cmd = sys.argv[1], sys.argv[2], sys.argv[3:]
-pid, fd = pty.fork()
-if pid == 0:
-    os.dup2(os.open(out, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 1)
-    os.execv(cmd[0], cmd)
-seen, answered = b"", False
-while True:
-    if not select.select([fd], [], [], 30)[0]:
-        os.kill(pid, signal.SIGKILL)
-        break
-    try:
-        data = os.read(fd, 1024)
-    except OSError:  # Linux reports the end this way
-        break
-    if not data:
-        break
-    seen += data
-    if not answered and b"[y/N]" in seen:
-        os.system(os.environ.get("ON_PROMPT", ":"))
-        os.write(fd, b"\x04" if answer == "EOF" else answer.encode() + b"\n")
-        answered = True
-status = os.waitpid(pid, 0)[1]
-sys.stdout.buffer.write(seen.replace(b"\r", b""))
-sys.exit(os.WEXITSTATUS(status) if os.WIFEXITED(status) else 99)
-PTY
-
 # `cao-crew clean` in a folder outside git, answering $1; sets $status, $out, $err.
 clean() {
   (cd -- "$work/plain" &&
-    exec "$python" -I "$work/pty.py" "$work/out" "$1" "$BASH" "$here/cao-crew" clean) >"$work/err"
+    exec "$python" -I "$here/tests/pty.py" "$work/out" "$1" "$BASH" "$here/cao-crew" clean) >"$work/err"
   status=$?
   out=$(cat "$work/out") err=$(cat "$work/err")
 }
@@ -903,7 +872,7 @@ expect_files "$gone" all
 
 deleted_checkout "no prompt unless stderr is a terminal"
 (cd -- "$work/plain" &&
-  exec "$python" -I "$work/pty.py" "$work/out" y "$BASH" -c 'exec "$0" "$1" clean 2>"$2"' \
+  exec "$python" -I "$here/tests/pty.py" "$work/out" y "$BASH" -c 'exec "$0" "$1" clean 2>"$2"' \
     "$BASH" "$here/cao-crew" "$work/stderr") >"$work/err"
 eq 1 "$?" "exit status"
 has "$(cat "$work/stderr")" "needs a terminal"
@@ -1007,6 +976,44 @@ CAO_HOME_DIR='  ~/tilde-cao ' clean y
 eq 0 "$status" "exit status"
 expect_files "$gone" none
 unset CAO_HOME_DIR XDG_STATE_HOME
+
+t "supported CAO version"
+# The release workflow reads the README's version, so the others must match it.
+versions=$(cd "$here" && sed -nE 's/.*([Ww]ritten|checked) against CAO ([0-9.]*[0-9]).*/\2/p' \
+  README.md docs/profiles.md skills/cao-crew/SKILL.md)
+eq 3 "$(printf '%s\n' "$versions" | grep -c .)" "mentions"
+eq 1 "$(printf '%s\n' "$versions" | sort -u | grep -c .)" "different versions"
+
+# Print the release to test, given the supported version and "version:days old"
+# pairs, where a trailing "y" means yanked.
+release() {
+  printf 'Written against CAO %s.\n' "$1" >"$work/readme"
+  shift
+  "$python" -I -c '
+import datetime, json, sys
+now = datetime.datetime.now(datetime.timezone.utc)
+releases = {}
+for arg in sys.argv[1:]:
+    version, days = arg.split(":")
+    when = now - datetime.timedelta(days=float(days.rstrip("y")))
+    file = {"upload_time_iso_8601": when.isoformat(), "yanked": days.endswith("y")}
+    releases[version] = [file]
+json.dump({"releases": {**releases, "9.9.9": []}}, sys.stdout)' "$@" |
+    "$python" -I "$here/.github/scripts/find-release.py" "$work/readme"
+}
+
+t "find-release.py"
+eq "" "$(release 2.7.0 2.6.0:30 2.7.0:20)" "up to date"
+eq 2.8.0 "$(release 2.7.0 2.7.0:20 2.8.0:5.1)" "old enough"
+eq "" "$(release 2.7.0 2.7.0:20 2.8.0:4.9)" "too new"
+eq 2.8.0 "$(release 2.7.0 2.8.0:9 2.9.0:1)" "newest that is old enough"
+eq 2.10.0 "$(release 2.7.0 2.10.0:8 2.9.0:9)" "numeric order"
+eq "" "$(release 2.7.0 2.8.0:9y 2.8.0rc1:9 2.8.0.dev1:9)" "yanked and pre-releases"
+eq "" "$(release 2.7.0 2.6.1:9)" "patch for an older version"
+echo "no version" >"$work/readme"
+if echo '{"releases": {}}' | "$python" -I "$here/.github/scripts/find-release.py" "$work/readme" 2>/dev/null; then
+  fail "accepted a README without a version"
+else ok; fi
 
 t "install.sh"
 out=$("$BASH" "$here/install.sh")
