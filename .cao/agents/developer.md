@@ -30,7 +30,7 @@ Run both before you finish:
 
 ```bash
 tests/run.sh
-shellcheck cao-crew install.sh tests/run.sh
+shellcheck cao-crew install.sh tests/*.sh
 ```
 
 If `shellcheck` is not installed, say that you skipped it. Don't install it.

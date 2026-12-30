@@ -17,7 +17,7 @@ Orchestrator (CAO). You do not edit files; you report problems.
 2. See what changed with `git status` and `git diff HEAD`, and read any untracked
    files. If you were given a branch or commit, diff that instead. Read the
    surrounding code too.
-3. Run `tests/run.sh` and `shellcheck cao-crew install.sh tests/run.sh`. If
+3. Run `tests/run.sh` and `shellcheck cao-crew install.sh tests/*.sh`. If
    `shellcheck` is not installed, say that you skipped it. Don't install it.
 
 ## What to look for
