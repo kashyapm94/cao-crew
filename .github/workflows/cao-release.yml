@@ -126,10 +126,12 @@ jobs:
           cao=https://github.com/awslabs/cli-agent-orchestrator
           # shellcheck disable=SC2016 # $job belongs to jq
           rows=$(gh api "repos/$GH_REPO/actions/runs/$GITHUB_RUN_ID/jobs" -q '
-            .jobs[] | select(.name | startswith("test")) | .name as $job | .steps[]
-            | select(.name | IN("Install CAO", "Real installs and clean", "Tests with a stubbed CAO", "shellcheck"))
-            | select(.conclusion != "skipped")
-            | "| \($job) | \(.name) | \(if .conclusion == "success" then "✅ passed" else "❌ \(.conclusion)" end) |"')
+            .jobs[] | select(.name | startswith("test")) | .name as $job
+            | if (.steps | length) == 0 then "| \($job) | all | ❌ did not start: \(.conclusion) |" else .steps[]
+              | select(.name | IN("Install CAO", "Real installs and clean", "Tests with a stubbed CAO", "shellcheck"))
+              | select(.conclusion != "skipped")
+              | "| \($job) | \(.name) | \(if .conclusion == "success" then "✅ passed" else "❌ \(.conclusion)" end) |"
+              end')
           if [ "$RESULT" = success ]; then summary="All checks passed."; else summary="**Some checks failed.**"; fi
           cat >"$RUNNER_TEMP/body.md" <<BODY
           @$OWNER CAO $VERSION is out. \`cao-crew\` supports $SUPPORTED. $summary
@@ -148,4 +150,11 @@ jobs:
           - [ ] which files \`cao install\` writes, for \`cao-crew clean\`
           - [ ] the version in \`README.md\`, \`docs/profiles.md\` and the skill
           BODY
-          gh issue create --title "Support CAO $VERSION" --assignee "$OWNER" --body-file "$RUNNER_TEMP/body.md"
+          # Rerunning failed jobs also reruns this one, so the issue may be there.
+          issue=$(TITLE="Support CAO $VERSION" gh issue list --app github-actions --state all --limit 500 \
+            --json number,title -q 'map(select(.title == env.TITLE))[0].number // ""')
+          if [ -n "$issue" ]; then
+            gh issue comment "$issue" --body-file "$RUNNER_TEMP/body.md"
+          else
+            gh issue create --title "Support CAO $VERSION" --assignee "$OWNER" --body-file "$RUNNER_TEMP/body.md"
+          fi
